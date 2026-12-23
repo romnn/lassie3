@@ -15,6 +15,8 @@ from lassie3.settings import DEFAULT_DAY, RunSettings
 
 def _settings(args: argparse.Namespace) -> RunSettings:
     settings = RunSettings(day=args.day, hours=args.hours, tag=args.tag)
+    if args.results_dir:
+        settings = replace(settings, results_dir=args.results_dir.resolve())
     if args.lassie_spacing:
         settings = replace(settings, grid=replace(settings.grid, lassie_spacing=args.lassie_spacing))
     if args.lassie_cf:
@@ -66,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="stations to exclude from both runs")
     parser.add_argument("--tag", default="",
                         help="suffix for a variant run so it does not overwrite the baseline")
+    parser.add_argument("--results-dir", type=Path,
+                        help="where staged inputs and runs live (default: results/)")
     parser.add_argument("--lassie-spacing", type=float, metavar="METRES",
                         help="Lassie grid node spacing (default from settings, 2000)")
     parser.add_argument("--lassie-cf", choices=["classic", "phasenet", "combined"],
