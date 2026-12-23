@@ -4,6 +4,8 @@ A reproducible side-by-side run of the two Pyrocko earthquake detectors over one
 day of the ICDP-EGER data set, so their catalogs can be compared on identical
 inputs — first as shipped, then each with source-specific station terms
 derived from the regional catalog (see "Nine stations and station terms").
+Lassie can also use PhaseNet and an octree refinement here: "Using the
+extended Lassie" explains how.
 
 Both detectors stack shifted characteristic functions over a search volume, but
 differ in both halves of that:
@@ -45,6 +47,157 @@ Run `task --list` for everything else. Any task takes `DAY` and `HOURS`:
 ```sh
 task all DAY=2024-03-21 HOURS=6
 ```
+
+## Using the extended Lassie
+
+This project adds three options to Lassie v1. Each works on its own, and
+without them Lassie runs as before. Lassie's own code is not changed.
+
+| Option | What it does | When to use it |
+|---|---|---|
+| `--lassie-cf phasenet` | stacks PhaseNet's P and S probabilities instead of Lassie's STA/LTA and wave packets | for more events and fewer false alarms |
+| `--lassie-refine 250` | refines the grid around every candidate by an octree, here down to 250 m, with exact travel times | for locations finer than the grid |
+| `--station-terms FILE` | adds source-specific station terms (SSST) to the travel times | when events with known locations are available nearby |
+
+### Example: one day with all three
+
+Run these commands in the project folder. The environment has to be activated
+once per terminal window:
+
+```sh
+source .venv/bin/activate
+
+# 1. Prepare waveforms, stations and velocity model of the day
+lassie3 --day 2024-03-20 prepare
+
+# 2. Learn the station terms from the catalog events of the other days (optional, once)
+lassie3 --day 2024-03-20 ssst-terms
+
+# 3. Detect and locate
+lassie3 --day 2024-03-20 --tag my-run \
+    --lassie-cf phasenet \
+    --lassie-refine 250 \
+    --station-terms results/ssst/eger-2024-03-20/terms.json \
+    run-lassie --lassie-mad-multiple 40 --force
+
+# 4. Compare with the reference catalog
+lassie3 --day 2024-03-20 fetch-catalog
+lassie3 --day 2024-03-20 --tag my-run summary
+```
+
+Options for the whole run come before `run-lassie`, those for the detection
+after it. Step 3 takes about 8 minutes for a day of nine stations on an Apple
+M2. The first run takes up to a minute longer, because the exact travel times are
+computed once. For a quick try, add `--hours 1` to every command, but see
+"Choosing the threshold" before judging the number of detections.
+
+`--tag` names the run. Choose a new name for every setup, because `--force`
+overwrites an existing run of the same name.
+
+### Results
+
+Everything is written to `results/lassie/eger-2024-03-20-my-run.turd/`:
+
+| File | Content |
+|---|---|
+| `events.list` | the detections as Pyrocko events, with latitude, longitude and depth; opens in Pyrocko's Snuffler |
+| `detections.list` | one line per detection: number, date, time, strength, latitude and longitude of the *grid centre*, then north offset, east offset and depth in metres |
+| `ifm/` | the image function of the scan |
+| `refined/` | the image function after the refinement |
+
+To get a table for a spreadsheet or for plotting:
+
+```python
+import csv
+from lassie3.compare import read_lassie
+from lassie3.settings import RunSettings
+
+with open("my-run.csv", "w", newline="") as file:
+    table = csv.writer(file)
+    table.writerow(["time", "latitude", "longitude", "depth_km", "strength"])
+    for event in read_lassie(RunSettings(tag="my-run")):
+        table.writerow([event.time.isoformat(), round(event.lat, 5), round(event.lon, 5),
+                        event.depth / 1000, round(event.strength, 3)])
+```
+
+### Choosing the threshold
+
+`--lassie-mad-multiple` sets how far a detection has to stand above the noise,
+in multiples of the noise level (MAD). A higher value gives fewer detections
+and fewer false alarms.
+
+On the test day (nine stations, 2024-03-20), a run with the settings of the
+example gives:
+
+| `--lassie-mad-multiple` | detections | false alarms (same day with the stations shifted in time) |
+|---:|---:|---:|
+| 30 (default) | 148 | 53 |
+| 40 | 116 | 8 |
+| 50 | 100 | 0 |
+| 60 | 85 | 0 |
+
+All 13 catalog events are found at every one of these levels. With PhaseNet,
+40 to 50 is therefore a good start. Lassie's own signals need a lower value;
+there the default of 30 gave 38 detections and 1 false alarm.
+
+The noise level is measured on the run itself, so **use whole days**. A quiet
+night hour alone has much less noise, the threshold drops with it, and noise
+is reported as events: the first hour of 2024-03-21 with seven
+stations gives 51 detections at 40 MAD, of which only 4 would pass the threshold of the whole 20 March. These
+values were tested on one day only, so check them on your own data. An absolute
+threshold can be set with `--lassie-threshold` instead; 40 MAD corresponds to
+3.0 in the example.
+
+To try other values, a finished run does not have to be repeated. This works
+at or above the value the run was made with. Close to the threshold, a new run
+can differ by a detection or two (for the example, 115 instead of 116):
+
+```python
+from lassie3.redetect import SavedRun
+from lassie3.settings import RunSettings
+
+run = SavedRun(RunSettings(tag="my-run"))
+for multiple in (40, 50, 60):
+    print(multiple, len(run.detect(run.level(multiple))))
+```
+
+### Other days, stations and regions
+
+- **Another day:** change `--day` in every command and the date in the path of
+  the station terms. They are learned from all other days, so the day itself
+  never contributes. In the Python examples, add the day:
+  `RunSettings(tag="my-run", day=datetime.date(2024, 3, 21))`.
+- **Leaving out a station:** repeat steps 1 to 3 with `--blacklist SX.TRIB`.
+  It takes several names, so another option has to follow it:
+  `lassie3 --blacklist SX.TRIB SX.WERD --day 2024-03-20 prepare`.
+- **Another velocity model:** `--velocity-model FILE` in steps 1 to 3, in
+  Pyrocko's `nd` format.
+- **Another region:** put the data into `data_icdp_eger/` as
+  `mseed/NET/STA/NET.STA.YYYY-MM-DD.mseed` and `stationxml/NET.STA.xml`, and
+  change the search volume (`FULL_APERTURE_GRID`), the channels and the
+  velocity model in `src/lassie3/settings.py`. PhaseNet, the refinement and
+  the threshold rule need no change. For `ssst-terms` and `fetch-catalog`,
+  also change the catalog region (`SEARCH_REGION` in
+  `src/lassie3/reference.py`) and the catalog author, which is `WBNET` here
+  (`training_events` in `src/lassie3/ssst.py`).
+
+### Good to know
+
+- **Station terms belong to one velocity model and one source region.** Learn
+  them again when either changes, or when you leave out or add stations, with
+  `ssst-terms --force`; without `--force`, an existing file is kept. Farther than 3 km from the events they were
+  learned from, only an average correction per station remains.
+- **Without station terms, a refinement gains little** over a 1 km grid here,
+  because the travel times then limit the location. With Lassie's own signals
+  it gains little in any case, because they are too broad in time.
+- **Disk space:** a run with refinement temporarily needs about 350 MB per day.
+- **macOS 13:** the locked PyTorch 2.14 needs macOS 14. PyTorch 2.11 was used
+  for the results in this README. After installing it by hand, start the
+  program as shown above and not with `uv run` or `task`, which would try to
+  install the locked version again.
+
+How these options were tested, and what they gain, is described in "PhaseNet
+inside Lassie" and "Octree refinement".
 
 ## Outputs
 
@@ -655,8 +808,8 @@ Median errors against the ISC events at 40 MAD (Qseek: pick-supported):
 - **Station terms need a finer search than Lassie's.** On the 1 km grid they
   raise the summed strength of the matched PhaseNet detections by 20 % but
   move none of them; on the 2 km grid they improve the epicentres and push
-  most depths to the 8 km node. Qseek, which interpolates between nodes, is
-  the one that turns them into better locations.
+  most depths to the 8 km node. Qseek turns them into better locations, and so
+  does Lassie with the refinement of the next section.
 - **The combination has no advantage over PhaseNet alone.** Many reference
   events stand out more clearly (up to 4.6 times the strongest false alarm
   instead of 3.2), but the weakest does not, fewer events are detected at the
@@ -669,33 +822,101 @@ The false alarm runs used the 2 km grid and no station terms.
 
 ### Reproducing it
 
-Needs `task all` and `task ssst` first.
+Needs `task all` and `task ssst` first. The script runs whatever is missing of
+the runs above and of the next section, on the real and on the time-shifted
+day, which takes roughly four hours in total on an Apple M2:
 
 ```sh
-lassie() { uv run lassie3 "$@"; }
-PN="--lassie-cf phasenet"
-BOTH="--lassie-cf combined --lassie-phasenet-weight 22.9"
-TERMS="--station-terms results/ssst/eger-2024-03-20/terms.json"
-
-# real day
-lassie --tag classic-low run-lassie --lassie-threshold 60 --force
-lassie ${=PN} --tag phasenet run-lassie --lassie-threshold 0.5 --force
-lassie ${=BOTH} --tag combined run-lassie --lassie-threshold 65 --force
-# variants: add "--lassie-spacing 1000" (tag phasenet-1km, combined-1km), ${=TERMS}
-# (tag phasenet-ssst, combined-ssst), or both (tag phasenet-1km-ssst, combined-1km-ssst)
-
-# time-shifted day
-uv run python scripts/shift_stations.py
-lassie --results-dir results/shifted --tag classic run-lassie --lassie-threshold 60 --force
-lassie --results-dir results/shifted ${=PN} --tag phasenet run-lassie --lassie-threshold 0.5 --force
-lassie --results-dir results/shifted ${=BOTH} --tag combined run-lassie --lassie-threshold 65 --force
-lassie --results-dir results/shifted run-qseek --force
-
-uv run python scripts/compare_methods.py        # all tables
-uv run python scripts/plot_methods.py           # figure; --1km for the 1 km locations
+source .venv/bin/activate
+bash scripts/run_methods.sh --dry-run          # only lists the commands
+bash scripts/run_methods.sh
+python scripts/compare_methods.py              # all tables
+python scripts/plot_methods.py                 # figures; also with 1km or octree
 ```
 
-`${=VAR}` is zsh, the macOS default shell; in bash write `$VAR`.
+## Octree refinement
+
+`--lassie-refine 250` gives Lassie the second half of Qseek's design, the
+refining search, as an option (`src/lassie3/refine.py`). It is not a port of
+Qseek's octree:
+
+1. Lassie scans the volume on its fixed grid, unmodified. The characteristic
+   functions it stacks are kept.
+2. Wherever the scan rises above a third of the way from its median to the
+   threshold, the stack is repeated for stretches of at most 2 s, first on the
+   scan's nodes and then around the best ones (up to 64, those within 80 % of
+   the strongest) at 1 km, 500 m and 250 m.
+3. The maxima found replace the scan's. Lassie's own peak search then runs on
+   the refined image function, with a threshold that still counts from the
+   noise of the scan, so numbers with and without refinement are comparable.
+
+The refinement uses exact Cake travel times. Lassie interpolates its own from
+a table whose tolerance grows with the node spacing: on the 2 km grid it is
+off by 0.04 s in the median and by up to 0.15 s, the same size as the station
+terms (0.01 to 0.17 s).
+
+### Checks
+
+- Against a complete 250 m search of the whole volume (3.3 million nodes), for
+  each of the three signals' 13 reference events and 40 random candidates: the
+  octree reached at least 99.5 % of the true maximum in all 79 cases, and the
+  exact maximum in 76, including all reference events.
+- Travel times plus station terms agree with direct Cake calls to 0.7 ms.
+- The scan of a run with refinement is identical to that of a run without.
+
+### Results
+
+Locations are median errors over the 13 ISC events at 30 MAD. False alarms are
+counted on the time-shifted day (see "How it is judged" above); "contrast" is
+the weakest reference event relative to the strongest false alarm.
+
+| signal | station terms | search | detections at no false alarm | contrast | origin time | epicentre | depth |
+|---|---|---|---:|---:|---:|---:|---:|
+| original | – | 2 km | 19 | 0.95 | 0.395 s | 2.11 km | 2.20 km |
+| original | – | octree | 20 | 0.95 | 0.315 s | 1.91 km | 2.00 km |
+| original | yes | 2 km | 19 | 0.89 | 0.395 s | 1.98 km | 2.20 km |
+| original | yes | octree | 19 | 0.91 | 0.233 s | 1.21 km | 1.70 km |
+| PhaseNet | – | 2 km | 96 | 2.00 | 0.193 s | 1.75 km | 0.20 km |
+| PhaseNet | – | 1 km | | | 0.084 s | 0.72 km | 0.20 km |
+| PhaseNet | – | octree | 107 | 2.62 | 0.093 s | 0.72 km | 0.25 km |
+| PhaseNet | yes | 2 km | 107 | 2.60 | 0.265 s | 0.97 km | 1.80 km |
+| PhaseNet | yes | 1 km | | | 0.086 s | 0.72 km | 0.20 km |
+| **PhaseNet** | **yes** | **octree** | **105** | **3.18** | **0.030 s** | **0.21 km** | **0.15 km** |
+| combined | – | 2 km | 84 | 1.91 | 0.193 s | 2.04 km | 0.20 km |
+| combined | – | octree | 90 | 2.16 | 0.084 s | 0.73 km | 0.25 km |
+| combined | yes | 2 km | 81 | 2.09 | 0.267 s | 0.95 km | 1.80 km |
+| combined | yes | octree | 91 | 2.54 | 0.029 s | 0.21 km | 0.15 km |
+| Qseek | – | octree | 99 | 2.23 | 0.063 s | 0.81 km | 0.10 km |
+| Qseek | yes | octree | 101 | 2.72 | 0.009 s | 0.24 km | 0.10 km |
+
+- **With PhaseNet and station terms, Lassie locates as well as Qseek.** The two
+  put each of the 13 events within 0.03 to 0.22 km of each other, although
+  their searches are separate implementations.
+- **Octree and station terms need each other.** Alone, the octree is no better
+  than a 1 km grid, and the station terms move no event on the 1 km grid.
+- **Events stand out more, but not more of them are found.** On the 2 km grid
+  an event reaches about 78 % of its full PhaseNet strength, noise nearly all
+  of it, so refining widens the gap between them. The number of detections at
+  the same false alarm count hardly changes.
+- **The original signals gain little.** They are so broad in time that the grid
+  is not what limits them; three of the 13 events stay near the surface
+  instead of 10 km depth.
+- **The combination has no advantage over PhaseNet here either.** Its locations
+  are the same and it finds fewer events.
+
+With station terms, one event is 1.02 s from its catalog time and thus drops
+out of the ±1 s count (Qseek: 0.99 s). It is one of the two from PRU instead
+of WBNET, with an origin time rounded to the second.
+
+A full day with PhaseNet, station terms and refinement took 7:45 minutes on an
+Apple M2, 29 s of it for the refinement. Projected from one hour of data, a
+fixed 1 km grid takes about 19 minutes and a fixed 250 m grid would take about
+14 hours.
+
+The limits stated above apply here too: one day, 13 events of one cluster and
+one set of time shifts. In addition, the station terms were learned from WBNET
+locations of the same cluster on other days, so part of the agreement with
+WBNET is built in; that Lassie and Qseek agree with each other is not.
 
 ## Second opinion
 
