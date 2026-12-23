@@ -2,12 +2,13 @@
 
 Accuracy is measured against the ISC events of the day, reliability by what
 each method still reports on the time-shifted day of `shift_stations.py`.
-Expects the runs listed in the README section "PhaseNet inside Lassie".
+Expects the runs listed in the README section "PhaseNet inside Lassie"; a method
+without runs is left out.
 
     uv run python scripts/compare_methods.py
 """
 
-from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 
 import numpy as np
@@ -21,14 +22,25 @@ BASE = RunSettings()
 SHIFTED = replace(BASE, results_dir=RESULTS_DIR / "shifted")
 REFERENCE = load(BASE)
 
-#: Tag of the low-threshold run on the real day, tag of its twin on the shifted day.
+#: Tag of the run on the real day, tag of its twin on the shifted day. The
+#: saved image function of a run serves every threshold, whatever its own was.
 METHODS = {
-    "classic": ("classic-low", "classic"),
+    "classic": ("", "classic"),
     "phasenet": ("phasenet", "phasenet"),
     "combined": ("combined", "combined"),
+    "classic, SSST": ("ssst", "classic-ssst"),
+    "phasenet, SSST": ("phasenet-ssst", "phasenet-ssst"),
+    "combined, SSST": ("combined-ssst", "combined-ssst"),
+    "classic, octree": ("classic-octree", "classic-octree"),
+    "phasenet, octree": ("phasenet-octree", "phasenet-octree"),
+    "combined, octree": ("combined-octree", "combined-octree"),
+    "classic, SSST, octree": ("classic-ssst-octree", "classic-ssst-octree"),
+    "phasenet, SSST, octree": ("phasenet-ssst-octree", "phasenet-ssst-octree"),
+    "combined, SSST, octree": ("combined-ssst-octree", "combined-ssst-octree"),
 }
-VARIANTS = ("phasenet-ssst", "combined-ssst", "phasenet-1km", "combined-1km",
-            "phasenet-1km-ssst", "combined-1km-ssst")
+QSEEK = {"qseek": "", "qseek, SSST": "ssst"}
+ONE_KILOMETRE = ("phasenet-1km", "combined-1km", "phasenet-1km-ssst", "combined-1km-ssst")
+MULTIPLES = (20, 30, 40, 60)
 FALSE_ALARMS = (0, 1, 5, 20)
 
 #: Both detectors must report an event within this many seconds to confirm it.
@@ -42,14 +54,12 @@ def saved(settings: RunSettings, tag: str) -> SavedRun | None:
     return SavedRun(settings)
 
 
-def header(title: str) -> None:
-    print(f"\n### {title}\n")
-    print("| | detections | supported | false | ±0.5 / 1 / 5 s | median t / epi / z | mean t / epi / z "
-          "| bias N / E | matched depths |")
-    print("|---|---:|---:|---:|---|---|---|---|---|")
+HEAD = """| | detections | supported | false | ±0.5 / 1 / 5 s | median t / epi / z | mean t / epi / z \
+| bias N / E | places |
+|---|---:|---:|---:|---|---|---|---|---:|"""
 
 
-def row(name: str, events: list, false: list | None, depths: bool = True) -> None:
+def row(name: str, events: list, false: list | None) -> str:
     fit = accuracy(events, REFERENCE)
     found = " / ".join(str(recall(events, REFERENCE, t)["recovered"]) for t in (0.5, 1.0, 5.0))
 
@@ -59,12 +69,17 @@ def row(name: str, events: list, false: list | None, depths: bool = True) -> Non
         return (f"{fit[f'origin_time_{kind}_s']:.3f} s / {fit[f'epicentre_{kind}_km']:.2f} km"
                 f" / {fit[f'depth_{kind}_km']:.2f} km")
 
-    matches = [nearest(events, event) for event in REFERENCE]
-    nodes = Counter(round(match.depth / 1e3) for match in matches if match)
-    print(f"| {name} | {len(events)} | {sum(e.is_well_constrained() for e in events)} "
-          f"| {'–' if false is None else len(false)} | {found} | {three('median')} | {three('mean')} "
-          f"| {fit.get('bias_north_km', 0):+.2f} / {fit.get('bias_east_km', 0):+.2f} km "
-          f"| {', '.join(f'{z} km ×{n}' for z, n in sorted(nodes.items())) if depths else '–'} |")
+    places = {(m.lat, m.lon, m.depth) for e in REFERENCE if (m := nearest(events, e))}
+    return (f"| {name} | {len(events)} | {sum(e.is_well_constrained() for e in events)} "
+            f"| {'–' if false is None else len(false)} | {found} | {three('median')} | {three('mean')} "
+            f"| {fit.get('bias_north_km', 0):+.2f} / {fit.get('bias_east_km', 0):+.2f} km | {len(places)} |")
+
+
+def contrast(name: str, strengths: list, strongest: float) -> str:
+    """How far the reference events stand above everything on the shifted day."""
+    ratio = np.array(strengths) / strongest
+    return (f"| {name} | {ratio.min():.2f} | {np.median(ratio):.2f} | {ratio.max():.2f} "
+            f"| {(ratio > 1).sum()}/{len(REFERENCE)} |")
 
 
 def confirmed(events: list, others: list) -> list:
@@ -74,67 +89,83 @@ def confirmed(events: list, others: list) -> list:
             if times.size and np.abs(times - e.time.timestamp()).min() <= CONFIRMATION]
 
 
-def main() -> None:
-    runs = {name: (saved(BASE, real), saved(SHIFTED, shifted))
-            for name, (real, shifted) in METHODS.items()}
-    runs = {name: pair for name, pair in runs.items() if None not in pair}
-    qseek, qseek_false = read_qseek(BASE), read_qseek(SHIFTED)
-
-    def above(events, level):
-        return [e for e in events if e.strength >= level]
-
-    def supported(events):
-        return [e for e in events if e.is_well_constrained()]
-
-    header("Same rule: median + k MAD of the real day's image function")
-    for name, (real, shifted) in runs.items():
-        for k in (20, 30, 40, 60):
-            row(f"{name}, {k} MAD", real.detect(real.level(k)), shifted.detect(real.level(k)))
-    row("qseek, all", qseek, qseek_false, depths=False)
-    row("qseek, supported", supported(qseek), supported(qseek_false), depths=False)
-
+def evaluate_lassie(name: str) -> dict:
+    """Every table row of one Lassie method, keyed by table; empty if it was not run."""
+    real, shifted = (saved(where, tag) for where, tag in zip((BASE, SHIFTED), METHODS[name]))
+    if real is None or shifted is None:
+        return {}
+    rows = {}
+    for k in MULTIPLES:
+        level = real.level(k)
+        rows["rule", k] = row(f"{name}, {k} MAD", real.detect(level), shifted.detect(level))
     for allowed in FALSE_ALARMS:
-        header(f"Threshold leaving at most {allowed} detections on the shifted day")
-        for name, (real, shifted) in runs.items():
-            level = shifted.threshold_for(allowed)
-            row(f"{name} ≥ {level:.2f}", real.detect(level), shifted.detect(level))
-        strengths = sorted((e.strength for e in qseek_false), reverse=True)
+        level = shifted.threshold_for(allowed)
+        multiple = (level - real.median) / real.mad
+        rows["false", allowed] = row(f"{name}, {multiple:.0f} MAD", real.detect(level), shifted.detect(level))
+    events = real.detect(real.level(20))
+    strengths = [m.strength - real.median for e in REFERENCE if (m := nearest(events, e))]
+    rows["contrast"] = contrast(name, strengths, shifted.maximum - real.median)
+    return rows
+
+
+def evaluate_qseek(name: str) -> dict:
+    runs = [replace(where, tag=QSEEK[name]) for where in (BASE, SHIFTED)]
+    # `read_qseek` falls back to the untagged run when a tagged one is missing.
+    if not all((run.run_dir("qseek") / run.run_name).exists() for run in runs):
+        return {}
+    real, false = map(read_qseek, runs)
+    supported = [[e for e in events if e.is_well_constrained()] for events in (real, false)]
+    rows = {("rule", "all"): row(f"{name}, all", real, false),
+            ("rule", "supported"): row(f"{name}, supported", *supported)}
+    strengths = sorted((e.strength for e in false), reverse=True)
+    for allowed in FALSE_ALARMS:
         level = float(np.nextafter(strengths[allowed], np.inf))
-        row(f"qseek ≥ {level:.2f}", above(qseek, level), above(qseek_false, level), depths=False)
+        rows["false", allowed] = row(f"{name} ≥ {level:.2f}",
+                                     *([e for e in events if e.strength >= level] for events in (real, false)))
+    rows["contrast"] = contrast(name, [nearest(real, e).strength for e in REFERENCE], strengths[0])
+    return rows
 
-    if {"classic", "phasenet"} <= set(runs):
-        header(f"Reported by both classic and phasenet within {CONFIRMATION:g} s, phasenet location")
-        for k in (30, 20, 15):
-            real, false = (
-                confirmed(runs["phasenet"][i].detect(runs["phasenet"][0].level(k)),
-                          runs["classic"][i].detect(runs["classic"][0].level(k)))
-                for i in (0, 1)
-            )
-            row(f"both, {k} MAD", real, false)
 
-    header("Grid and station terms, 40 MAD")
-    for name, (real, _) in runs.items():
-        row(f"{name}, 2 km", real.detect(real.level(40)), None)
-    for tag in VARIANTS:
-        if (run := saved(BASE, tag)) is not None:
-            row(tag, run.detect(run.level(40)), None)
-    ssst = read_qseek(replace(BASE, tag="ssst"))
-    row("qseek, supported", supported(qseek), None, depths=False)
-    row("qseek-ssst, supported", supported(ssst), None, depths=False)
+def evaluate_other(name: str) -> dict:
+    if name in ONE_KILOMETRE:
+        run = saved(BASE, name)
+        return {} if run is None else {"grid": row(f"{name}, 40 MAD", run.detect(run.level(40)), None)}
+    runs = [[saved(where, tag) for where, tag in zip((BASE, SHIFTED), METHODS[method])]
+            for method in ("classic", "phasenet")]
+    rows = {}
+    for k in (30, 20, 15):
+        classic, phasenet = ([run.detect(pair[0].level(k)) for run in pair] for pair in runs)
+        rows["confirmed", k] = row(f"both, {k} MAD", *(confirmed(p, c) for p, c in zip(phasenet, classic)))
+    return rows
 
-    print("\n### Reference events against the strongest false alarm\n")
-    print("| | weakest event | strongest false | ratio above the median | events above all false alarms |")
-    print("|---|---:|---:|---:|---:|")
-    for name, (real, shifted) in runs.items():
-        events = real.detect(real.level(20))
-        strengths = [match.strength for e in REFERENCE if (match := nearest(events, e))]
-        ratio = (min(strengths) - real.median) / (shifted.maximum - real.median)
-        print(f"| {name} | {min(strengths):.2f} | {shifted.maximum:.2f} | {ratio:.2f} "
-              f"| {sum(s > shifted.maximum for s in strengths)}/{len(REFERENCE)} |")
-    strengths = [nearest(qseek, e).strength for e in REFERENCE]
-    strongest = max(e.strength for e in qseek_false)
-    print(f"| qseek | {min(strengths):.2f} | {strongest:.2f} | {min(strengths) / strongest:.2f} "
-          f"| {sum(s > strongest for s in strengths)}/{len(REFERENCE)} |")
+
+def main() -> None:
+    jobs = [(evaluate_lassie, name) for name in METHODS] + [(evaluate_qseek, name) for name in QSEEK]
+    jobs += [(evaluate_other, name) for name in (*ONE_KILOMETRE, "confirmed")]
+    with ProcessPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_call, jobs))
+
+    def table(title: str, *keys, head: str = HEAD) -> None:
+        print(f"\n### {title}\n\n{head}")
+        for rows in results:
+            for key in keys:
+                if key in rows:
+                    print(rows[key])
+
+    table("Same rule: median + k MAD of the real day's scan",
+          *(("rule", k) for k in (*MULTIPLES, "all", "supported")))
+    for allowed in FALSE_ALARMS:
+        table(f"Threshold leaving at most {allowed} detections on the shifted day", ("false", allowed))
+    table(f"Reported by both classic and phasenet within {CONFIRMATION:g} s, phasenet location",
+          *(("confirmed", k) for k in (30, 20, 15)))
+    table("Fixed 1 km grid", "grid")
+    table("Strength of the reference events / strongest false alarm", "contrast",
+          head="| | weakest | median | strongest | above all false alarms |\n|---|---:|---:|---:|---:|")
+
+
+def _call(job):
+    function, name = job
+    return function(name)
 
 
 if __name__ == "__main__":
