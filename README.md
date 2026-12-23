@@ -561,6 +561,142 @@ same rule in both of its runs, which keeps the rule equal, not the false-alarm
 rate; and the evaluation day, although held out of the terms, is one day with
 thirteen events.
 
+## PhaseNet inside Lassie
+
+The comparisons above change two things at once: Qseek has another
+characteristic function (PhaseNet instead of STA/LTA and wave packets) *and*
+another search (a refining octree with interpolation instead of a fixed grid).
+`--lassie-cf phasenet` separates them by stacking PhaseNet's P and S
+probabilities in Lassie's own grid search; `--lassie-cf combined` stacks them
+together with Lassie's original functions. `src/lassie3/lassie_phasenet.py` is
+an `IFC` subclass, one of Lassie's extension points, so Lassie itself stays
+unmodified. PhaseNet runs as in the Qseek setup (weights `original`, zero-phase
+2–30 Hz band-pass, 1500 samples overlap) with equal weights for P and S.
+Everything else is the nine-station baseline.
+
+`scripts/check_phasenet_timing.py` compares the stacked traces with the 177
+held-out picks that `ssst-terms` made through separate code: median offset
+0.000 s, 95 % within 0.02 s for both phases.
+
+### How it is judged
+
+- **Accuracy** against the 13 ISC events, as everywhere else in this README.
+- **False alarms** on a time-shifted day. `scripts/shift_stations.py` rolls
+  each station's waveforms round the day by its own offset (up to 20 h), which
+  keeps the noise and the single-station signals but destroys the coherence
+  between stations. What a method still reports there is false. This matters
+  because the catalog cannot say whether a detection outside its 13 events is
+  real.
+- **Thresholds.** Each Lassie setup is run once at a low threshold;
+  `lassie3.redetect` then repeats Lassie's peak search on the saved image
+  function at every level needed. Filtering the low-threshold catalog by
+  strength is *not* equivalent: it gave 45 detections instead of 38 for the
+  baseline. The repeated search returned exactly the detections of the
+  four independent runs at higher thresholds it was checked against.
+- **Weight of the combination.** PhaseNet is scaled by 22.9, the ratio of the
+  two image functions' MADs, so that both have the same noise level. It was
+  not tuned against the reference events.
+
+### Detection
+
+Thresholds that leave no detection on the shifted day:
+
+| | detections | recovered ±1 / 5 s | weakest reference event / strongest false alarm |
+|---|---:|---:|---:|
+| Lassie, original | 19 | 9 / 10 | 0.95 |
+| both original and PhaseNet, within 3 s, 30 MAD each | 37 | 13 / 13 | |
+| Lassie, combined | 84 | 13 / 13 | 1.91 |
+| Lassie, PhaseNet | 96 | 13 / 13 | 2.00 |
+| Qseek | 99 | 13 / 13 | 2.23 |
+
+At fixed settings, detections on the real day / on the shifted day:
+
+| | 20 MAD | 30 MAD | 40 MAD | 60 MAD |
+|---|---:|---:|---:|---:|
+| Lassie, original | 80 / 19 | 38 / 1 | 21 / 1 | 5 / 0 |
+| Lassie, PhaseNet | 307 / 583 | 146 / 45 | 108 / 5 | 74 / 0 |
+| Lassie, combined | 236 / 275 | 110 / 15 | 77 / 0 | 46 / 0 |
+
+Qseek at its default reports 1071 / 998, but its pick-supported detections
+130 / 1. Most of its catalog is therefore noise, and the supported subset is
+not.
+
+PhaseNet gives Lassie about five times as many detections at no false alarm,
+and all 13 reference events instead of 10. It needs a stricter threshold than
+the 30 MAD used for the original functions: 40 MAD is the comparable operating
+point.
+
+### Location
+
+Median errors against the ISC events at 40 MAD (Qseek: pick-supported):
+
+| | recovered ±1 / 5 s | origin time | epicentre | depth | mean depth error | matched depths |
+|---|---:|---:|---:|---:|---:|---|
+| Lassie, original, 2 km | 10 / 11 | 0.373 s | 2.05 km | 2.20 km | 2.65 km | 2 km ×1, 12 km ×10 |
+| Lassie, PhaseNet, 2 km | 13 / 13 | 0.193 s | 1.75 km | 0.20 km | 0.61 km | 8 km ×4, 10 km ×9 |
+| Lassie, combined, 2 km | 13 / 13 | 0.193 s | 2.04 km | 0.20 km | 0.16 km | 10 km ×13 |
+| Lassie, PhaseNet, 2 km, station terms | 11 / 13 | 0.265 s | 0.97 km | 1.80 km | 1.58 km | 8 km ×11, 10 km ×2 |
+| Lassie, combined, 2 km, station terms | 11 / 13 | 0.267 s | 0.95 km | 1.80 km | 1.73 km | 8 km ×12, 10 km ×1 |
+| Lassie, PhaseNet, 1 km | 13 / 13 | 0.084 s | 0.72 km | 0.20 km | 0.16 km | 10 km ×13 |
+| Lassie, combined, 1 km | 13 / 13 | 0.080 s | 0.72 km | 0.20 km | 0.16 km | 10 km ×13 |
+| Lassie, PhaseNet, 1 km, station terms | 13 / 13 | 0.086 s | 0.72 km | 0.20 km | 0.16 km | 10 km ×13 |
+| Lassie, combined, 1 km, station terms | 13 / 13 | 0.086 s | 0.72 km | 0.20 km | 0.16 km | 10 km ×13 |
+| Qseek | 13 / 13 | 0.063 s | 0.81 km | 0.10 km | 0.15 km | |
+| Qseek, station terms | 13 / 13 | 0.009 s | 0.24 km | 0.10 km | 0.13 km | |
+
+- **The depth failure came from the characteristic function.** On the same
+  2 km grid, with the same stations and travel times, PhaseNet moves the
+  matches from 2 and 12 km to 8 and 10 km. This answers the question the 1 km
+  variant above left open.
+- **With PhaseNet, the grid becomes the limit.** On the 1 km grid all 13
+  events fall on one node, with and without station terms. The 0.72 km is thus
+  mostly the distance from that node to the cluster and depends on where the
+  grid happens to lie; it does not show that Lassie locates as well as Qseek.
+- **Station terms need a finer search than Lassie's.** On the 1 km grid they
+  raise the summed strength of the matched PhaseNet detections by 20 % but
+  move none of them; on the 2 km grid they improve the epicentres and push
+  most depths to the 8 km node. Qseek, which interpolates between nodes, is
+  the one that turns them into better locations.
+- **The combination has no advantage over PhaseNet alone.** Many reference
+  events stand out more clearly (up to 4.6 times the strongest false alarm
+  instead of 3.2), but the weakest does not, fewer events are detected at the
+  same false alarm count, and on the 1 km grid the locations are the same.
+
+These results rest on one day, 13 events of one cluster, one set of time
+shifts and one weighting. Differences such as 96 against 99 detections mean
+nothing; those between the original and the PhaseNet functions are far larger.
+The false alarm runs used the 2 km grid and no station terms.
+
+### Reproducing it
+
+Needs `task all` and `task ssst` first.
+
+```sh
+lassie() { uv run lassie3 "$@"; }
+PN="--lassie-cf phasenet"
+BOTH="--lassie-cf combined --lassie-phasenet-weight 22.9"
+TERMS="--station-terms results/ssst/eger-2024-03-20/terms.json"
+
+# real day
+lassie --tag classic-low run-lassie --lassie-threshold 60 --force
+lassie ${=PN} --tag phasenet run-lassie --lassie-threshold 0.5 --force
+lassie ${=BOTH} --tag combined run-lassie --lassie-threshold 65 --force
+# variants: add "--lassie-spacing 1000" (tag phasenet-1km, combined-1km), ${=TERMS}
+# (tag phasenet-ssst, combined-ssst), or both (tag phasenet-1km-ssst, combined-1km-ssst)
+
+# time-shifted day
+uv run python scripts/shift_stations.py
+lassie --results-dir results/shifted --tag classic run-lassie --lassie-threshold 60 --force
+lassie --results-dir results/shifted ${=PN} --tag phasenet run-lassie --lassie-threshold 0.5 --force
+lassie --results-dir results/shifted ${=BOTH} --tag combined run-lassie --lassie-threshold 65 --force
+lassie --results-dir results/shifted run-qseek --force
+
+uv run python scripts/compare_methods.py        # all tables
+uv run python scripts/plot_methods.py           # figure; --1km for the 1 km locations
+```
+
+`${=VAR}` is zsh, the macOS default shell; in bash write `$VAR`.
+
 ## Second opinion
 
 An independent adversarial review by a different model family (OpenAI
