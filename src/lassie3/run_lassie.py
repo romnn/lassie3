@@ -249,12 +249,18 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     Lassie recomputes the stack rather than reusing the saved one, and stacking
     is most of each window's runtime, so pass an explicit threshold to skip the
     calibration pass once a run has established the level.
+
+    With `lassie_refine` one pass is enough: the detections are then taken from
+    the refined image function (`lassie3.refine`), not by Lassie's own pass.
     """
     run_dir = settings.run_dir(APPROACH)
     run_dir.mkdir(parents=True, exist_ok=True)
     turd = run_dir / f"{settings.run_name}.turd"
 
     util.setup_logging("lassie3", "info")
+
+    if settings.lassie_refine:
+        return _run_refined(settings, turd)
 
     threshold = settings.lassie_detector_threshold
     if threshold == "auto":
@@ -271,14 +277,51 @@ def run(settings: RunSettings, force: bool = False) -> Path:
         force=True,
     )
 
-    config_path = run_dir / f"{settings.run_name}.config.yaml"
+    _write_provenance(settings, config, turd)
+    return turd
+
+
+def _run_refined(settings: RunSettings, turd: Path) -> Path:
+    """Scan once on the fixed grid, refine around the candidates, then detect."""
+    from lassie3.redetect import SavedRun
+    from lassie3.refine import Recording, refine
+
+    if settings.lassie_save_figures:
+        logger.warning("figures show Lassie's own search and are not made for refined runs")
+
+    # About 350 MB per day of nine stations and two phases, needed only until
+    # the refinement is done.
+    recording = Recording(turd.with_suffix(".cf"))
+    shutil.rmtree(recording.directory, ignore_errors=True)
+    logger.info("scan on the fixed grid")
+    config = _search(
+        settings, turd, CALIBRATION_THRESHOLD, save_figures=False, force=True, recording=recording
+    )
+
+    threshold = settings.lassie_detector_threshold
+    if threshold == "auto":
+        threshold = calibrate_threshold(turd, settings.lassie_mad_multiple)
+    median = float(np.median(stacked_maximum(turd)))
+    refine(config, turd, recording, settings.lassie_refine, median, float(threshold))
+    shutil.rmtree(recording.directory)
+
+    # The persisted configs should name the level the detections were made at.
+    config.detector_threshold = float(threshold)
+    lassie_config.write_config(config, str(turd / "config.yaml"))
+    _write_provenance(settings, config, turd)
+    count = SavedRun(settings).write(float(threshold), turd)
+    logger.info("%d detections above %.2f after refinement", count, threshold)
+    return turd
+
+
+def _write_provenance(settings: RunSettings, config, turd: Path) -> None:
+    config_path = turd.with_suffix(".config.yaml")
     lassie_config.write_config(config, str(config_path))
     logger.info("wrote Lassie config to %s", config_path)
 
     from lassie3.prepare import input_manifest
 
     (turd / "inputs.json").write_text(json.dumps(input_manifest(settings), indent=2))
-    return turd
 
 
 def _search(
@@ -287,6 +330,7 @@ def _search(
     threshold: float,
     save_figures: bool,
     force: bool,
+    recording=None,
 ) -> lassie_config.Config:
     """Run one Lassie pass, returning the config it was driven with."""
     config = build_config(settings, threshold=threshold, save_figures=save_figures)
@@ -295,6 +339,8 @@ def _search(
 
     if turd.exists() and force:
         shutil.rmtree(turd)
+    if recording is not None:
+        recording.attach(config.image_function_contributions)
 
     # `nparallel` goes straight to pyrocko's OpenMP stacker; it only helps when
     # pyrocko was built with OpenMP, which `pyproject.toml` arranges.

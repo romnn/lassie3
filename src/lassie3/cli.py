@@ -23,6 +23,8 @@ def _settings(args: argparse.Namespace) -> RunSettings:
         settings = replace(settings, lassie_cf=args.lassie_cf)
     if args.lassie_phasenet_weight is not None:
         settings = replace(settings, lassie_phasenet_weight=args.lassie_phasenet_weight)
+    if args.lassie_refine:
+        settings = replace(settings, lassie_refine=args.lassie_refine)
     if args.velocity_model:
         settings = replace(settings, velocity_model=args.velocity_model)
     if args.blacklist:
@@ -78,6 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lassie-phasenet-weight", type=float,
                         help="weight of the PhaseNet contributions (default 1); balances them "
                              "against the classic ones in a combined run")
+    parser.add_argument("--lassie-refine", type=float, metavar="METRES",
+                        help="refine every candidate of Lassie's grid search by an octree down "
+                             "to this node spacing, e.g. 250 (default: no refinement)")
     parser.add_argument("--station-terms", type=Path, metavar="TERMS_JSON",
                         help="terms.json from `ssst-terms`; both detectors then add the "
                              "source-specific station terms to their travel times")

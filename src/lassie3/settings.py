@@ -141,6 +141,10 @@ class RunSettings:
     #: whose image function is several hundred times larger in level.
     lassie_phasenet_weight: float = 1.0
 
+    #: Node spacing in metres down to which every candidate of the fixed-grid
+    #: search is refined (`lassie3.refine`); None keeps stock Lassie.
+    lassie_refine: float | None = None
+
     #: Qseek defaults to "MAD", a noise-adaptive threshold on the semblance.
     qseek_detection_threshold: str | float = "MAD"
 
