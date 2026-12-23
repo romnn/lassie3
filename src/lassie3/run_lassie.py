@@ -86,6 +86,25 @@ def build_config(
         trace_selector=channel_filter,
     )
 
+    contributions = [onset_p, packet_s]
+    if settings.lassie_cf in ("phasenet", "combined"):
+        from lassie3.lassie_phasenet import PhaseNetIFC
+
+        # Equal phase weights, as in Qseek.
+        phasenet = [
+            PhaseNetIFC(
+                name=f"PhaseNet{phase}",
+                phase=phase,
+                weight=settings.lassie_phasenet_weight,
+                fmin=fmin,
+                fmax=fmax,
+                shifter=_shifter(settings, phase, earthmodel.id),
+                trace_selector=channel_filter,
+            )
+            for phase in ("P", "S")
+        ]
+        contributions = phasenet if settings.lassie_cf == "phasenet" else contributions + phasenet
+
     return lassie_config.Config(
         receivers=_receivers(settings),
         data_paths=[str(settings.stage_dir)],
@@ -107,7 +126,7 @@ def build_config(
             dy=grid.lassie_spacing,
             dz=grid.lassie_spacing,
         ),
-        image_function_contributions=[onset_p, packet_s],
+        image_function_contributions=contributions,
         sharpness_normalization=False,
         detector_threshold=threshold,
         save_figures=save_figures,

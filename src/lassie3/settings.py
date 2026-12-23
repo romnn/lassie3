@@ -131,6 +131,16 @@ class RunSettings:
     #: whole search grid rather than clustered near the array.
     lassie_mad_multiple: float = 30.0
 
+    #: What Lassie stacks: "classic" is its own STA/LTA onset and wave packet,
+    #: "phasenet" the PhaseNet probabilities Qseek uses (`lassie_phasenet`),
+    #: "combined" the sum of both.
+    lassie_cf: str = "classic"
+
+    #: Weight of the PhaseNet contributions. Alone it only scales the image
+    #: function; in "combined" it sets the balance against the classic pair,
+    #: whose image function is several hundred times larger in level.
+    lassie_phasenet_weight: float = 1.0
+
     #: Qseek defaults to "MAD", a noise-adaptive threshold on the semblance.
     qseek_detection_threshold: str | float = "MAD"
 

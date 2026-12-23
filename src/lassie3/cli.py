@@ -17,6 +17,10 @@ def _settings(args: argparse.Namespace) -> RunSettings:
     settings = RunSettings(day=args.day, hours=args.hours, tag=args.tag)
     if args.lassie_spacing:
         settings = replace(settings, grid=replace(settings.grid, lassie_spacing=args.lassie_spacing))
+    if args.lassie_cf:
+        settings = replace(settings, lassie_cf=args.lassie_cf)
+    if args.lassie_phasenet_weight is not None:
+        settings = replace(settings, lassie_phasenet_weight=args.lassie_phasenet_weight)
     if args.velocity_model:
         settings = replace(settings, velocity_model=args.velocity_model)
     if args.blacklist:
@@ -64,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="suffix for a variant run so it does not overwrite the baseline")
     parser.add_argument("--lassie-spacing", type=float, metavar="METRES",
                         help="Lassie grid node spacing (default from settings, 2000)")
+    parser.add_argument("--lassie-cf", choices=["classic", "phasenet", "combined"],
+                        help="what Lassie stacks: its own STA/LTA and wave packet (classic, "
+                             "default), PhaseNet probabilities as Qseek does, or the sum of both")
+    parser.add_argument("--lassie-phasenet-weight", type=float,
+                        help="weight of the PhaseNet contributions (default 1); balances them "
+                             "against the classic ones in a combined run")
     parser.add_argument("--station-terms", type=Path, metavar="TERMS_JSON",
                         help="terms.json from `ssst-terms`; both detectors then add the "
                              "source-specific station terms to their travel times")
