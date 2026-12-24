@@ -79,6 +79,7 @@ lassie3 --day 2024-03-20 ssst-terms
 lassie3 --day 2024-03-20 --tag my-run \
     --lassie-cf phasenet \
     --lassie-refine 250 \
+    --lassie-peaks strongest \
     --station-terms results/ssst/eger-2024-03-20/terms.json \
     run-lassie --lassie-mad-multiple 40 --force
 
@@ -134,27 +135,28 @@ shifted in time:
 
 | `--lassie-mad-multiple` | 2024-03-20 | false alarms | 2024-03-21 | false alarms |
 |---:|---:|---:|---:|---:|
-| 30 (default) | 148 | 53 | 495 | 74 |
-| 40 | 116 | 8 | 413 | 6 |
-| 50 | 100 | 0 | 357 | 0 |
-| 60 | 85 | 0 | 302 | 0 |
+| 30 (default) | 175 | 55 | 514 | 74 |
+| 40 | 119 | 8 | 422 | 6 |
+| 50 | 103 | 0 | 373 | 0 |
+| 60 | 86 | 0 | 313 | 0 |
 
-With PhaseNet, 40 to 50 is therefore a good start. Up to 50, all 13 catalog
-events of the first day and 61 of the 64 of the second are found. Lassie's own
-signals need a lower value; there the default of 30 gave 38 detections and 1
-false alarm on 2024-03-20.
+At every one of these levels, all 13 catalog events of the first day and 62 of
+the 64 of the second are found. With PhaseNet, 40 to 50 is therefore a good
+start. Without `--lassie-peaks strongest` the values are slightly lower, 100
+and 357 detections at 50. Lassie's own signals need a lower multiple; there the
+default of 30 gave 38 detections and 1 false alarm on 2024-03-20.
 
 The noise level is measured on the run itself, so **use whole days**. A quiet
 night hour alone has much less noise, the threshold drops with it, and noise
 is reported as events: the first hour of 2024-03-21 with seven stations gives
-51 detections at 40 MAD, of which only 4 would pass the threshold of the whole
+58 detections at 40 MAD, of which only 4 would pass the threshold of the whole
 20 March. These values were tested on two days of the same earthquake cluster
 only, so check them on your own data. An absolute threshold can be set with
 `--lassie-threshold` instead; 40 MAD corresponds to 3.0 in the example.
 
 To try other values, a finished run does not have to be repeated. This works
 at or above the value the run was made with. Close to the threshold, a new run
-can differ by a detection or two (for the example, 115 instead of 116):
+can differ by a detection or two:
 
 ```python
 from lassie3.redetect import SavedRun
@@ -165,8 +167,8 @@ for multiple in (40, 50, 60):
     print(multiple, len(run.detect(run.level(multiple))))
 ```
 
-In the same way, `RunSettings(tag="my-run", lassie_peaks="strongest")` applies
-the other rule for choosing detections to a finished run.
+A finished run is searched by the rule it was made with. `lassie_peaks="lassie"`
+or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
 
 ### Other days, stations and regions
 
@@ -947,8 +949,9 @@ WBNET is built in; that Lassie and Qseek agree with each other is not.
 ### A second day
 
 2024-03-21 is a harder test, with 64 catalog events (63 from WBNET) down to
-magnitude 0.0. Lassie (PhaseNet, octree) and Qseek ran with the settings of
-2024-03-20 and with station terms learned from the other days. The levels of 40
+magnitude 0.0. Lassie (PhaseNet, octree, its own rule for choosing detections)
+and Qseek ran with the settings of 2024-03-20 and with station terms learned
+from the other days. The levels of 40
 and 50 MAD were fixed before the runs. Errors are medians against the WBNET
 events, and an event counts as found if it has a detection of its own within 2 s.
 
