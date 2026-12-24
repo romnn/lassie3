@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -230,6 +229,9 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     Lassie recomputes the stack rather than reusing the saved one, and stacking
     is most of each window's runtime, so pass an explicit threshold to skip the
     calibration pass once a run has established the level.
+
+    An existing run directory is replaced only with `force`; Lassie refuses it
+    otherwise.
     """
     run_dir = settings.run_dir(APPROACH)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -240,16 +242,17 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     threshold = settings.lassie_detector_threshold
     if threshold == "auto":
         logger.info("calibration pass: measuring the image function")
-        _search(settings, turd, CALIBRATION_THRESHOLD, save_figures=False, force=True)
+        _search(settings, CALIBRATION_THRESHOLD, save_figures=False, force=force)
         threshold = calibrate_threshold(turd, settings.lassie_mad_multiple)
+        # The directory is now the calibration pass's own.
+        force = True
 
     logger.info("detection pass at threshold %.2f", threshold)
     config = _search(
         settings,
-        turd,
         float(threshold),
         save_figures=settings.lassie_save_figures,
-        force=True,
+        force=force,
     )
 
     config_path = run_dir / f"{settings.run_name}.config.yaml"
@@ -264,7 +267,6 @@ def run(settings: RunSettings, force: bool = False) -> Path:
 
 def _search(
     settings: RunSettings,
-    turd: Path,
     threshold: float,
     save_figures: bool,
     force: bool,
@@ -273,9 +275,6 @@ def _search(
     config = build_config(settings, threshold=threshold, save_figures=save_figures)
     config.set_basepath(str(settings.run_dir(APPROACH)))
     config.set_config_name(settings.run_name)
-
-    if turd.exists() and force:
-        shutil.rmtree(turd)
 
     # `nparallel` goes straight to pyrocko's OpenMP stacker; it only helps when
     # pyrocko was built with OpenMP, which `pyproject.toml` arranges.
