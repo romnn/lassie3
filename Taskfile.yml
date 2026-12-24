@@ -21,7 +21,7 @@ tasks:
       - task: doctor
 
   doctor:
-    desc: Repair the Qseek/PyTorch OpenMP conflict (needed after every uv sync)
+    desc: Repair the Qseek/PyTorch OpenMP conflict
     cmds:
       - uv run lassie3 doctor
 
@@ -52,7 +52,6 @@ tasks:
     deps:
       - task: prepare
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
-      - doctor
     cmds:
       - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} run-qseek --force {{.CLI_ARGS}}
 
@@ -144,7 +143,6 @@ tasks:
     deps:
       - task: ssst:terms
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
-      - doctor
     cmds:
       - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} --tag ssst --station-terms results/ssst/eger-{{.DAY}}/terms.json run-qseek --force {{.CLI_ARGS}}
 

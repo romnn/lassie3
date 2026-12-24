@@ -626,7 +626,8 @@ in the dependencies:
 1. **OpenMP conflict (crashes Qseek).** Qseek's C extensions link Homebrew's
    `libomp`; PyTorch loads its own. Two OpenMP runtimes in one process segfault
    as soon as PhaseNet touches a tensor. `lassie3 doctor` repoints Qseek's
-   extensions at PyTorch's copy, and `run-qseek` applies it automatically.
+   extensions at PyTorch's copy, and `run-qseek` and `ssst-terms`, the two
+   commands that run PhaseNet, do the same before they load either library.
    **`uv sync` reverts it**, which is why `task sync` runs `doctor` after.
 2. **`Search.init_rundir` calls `Path.move`**, which pathlib does not provide,
    so `--force` cannot use Qseek's own no-backup path. `run_qseek.run` removes
