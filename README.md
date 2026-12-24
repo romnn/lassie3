@@ -50,16 +50,18 @@ task all DAY=2024-03-21 HOURS=6
 
 ## Using the extended Lassie
 
-This project adds three options to Lassie v1. Each works on its own, and
-without them Lassie runs as before. Lassie's own code is not changed.
+This project adds four options to Lassie v1. The first three work on their
+own, the last one needs `--lassie-refine`. Without them Lassie runs as before.
+Lassie's own code is not changed.
 
 | Option | What it does | When to use it |
 |---|---|---|
 | `--lassie-cf phasenet` | stacks PhaseNet's P and S probabilities instead of Lassie's STA/LTA and wave packets | for more events and fewer false alarms |
 | `--lassie-refine 250` | refines the grid around every candidate by an octree, here down to 250 m, with exact travel times | for locations finer than the grid |
 | `--station-terms FILE` | adds source-specific station terms (SSST) to the travel times | when events with known locations are available nearby |
+| `--lassie-peaks strongest` | chooses the strongest detections first and drops others only within 8.4 s of them | for days with many events that follow each other closely |
 
-### Example: one day with all three
+### Example: one day
 
 Run these commands in the project folder. The environment has to be activated
 once per terminal window:
@@ -162,6 +164,9 @@ run = SavedRun(RunSettings(tag="my-run"))
 for multiple in (40, 50, 60):
     print(multiple, len(run.detect(run.level(multiple))))
 ```
+
+In the same way, `RunSettings(tag="my-run", lassie_peaks="strongest")` applies
+the other rule for choosing detections to a finished run.
 
 ### Other days, stations and regions
 
@@ -989,6 +994,39 @@ could cause any. So the table also counts the events in the cluster (within
   noisy as the real one. It was run with the real day's threshold.
 
 Both days show the same cluster, so another region is still untested.
+
+### Events close together
+
+Shortening Lassie's search time does not solve the problem of close events. At
+8 s, echoes appear on 2024-03-20, and below that the search ends before the
+actual maximum: at 4 s the median epicentre error of that day grows to 3.5 km.
+
+`--lassie-peaks strongest` uses another rule. It takes the highest peak of the
+day first, drops all others within 8.4 s before and after it, and continues
+with the next highest. The total span is Lassie's own 16.8 s. Separate events
+in the cluster, counted as above:
+
+| false alarms allowed | | Lassie's rule | strongest first | Qseek |
+|---:|---|---:|---:|---:|
+| 0 | 2024-03-20 | 94 | 97 | 85 |
+| | 2024-03-21 | 372 | 393 | 380 |
+| 5 | 2024-03-20 | 97 | 100 | 89 |
+| | 2024-03-21 | 385 | 406 | 422 |
+| 20 | 2024-03-20 | 105 | 109 | 93 |
+| | 2024-03-21 | 428 | 445 | 436 |
+
+- At 50 MAD there are still no false alarms on either day, with 103 detections
+  instead of 100 and 373 instead of 357.
+- The median errors in origin time and epicentre stay the same to within
+  0.001 s and 0.01 km. On 2024-03-21 it finds 62 of the 64 catalog events instead of 61.
+- Most of the added events are real: without false alarms, 377 of the 393 on
+  2024-03-21 are among Qseek's pick-supported detections (before: 361 of 375).
+- Spans of 14 to 20 s give similar results. At 12 s and less, more detections
+  appear outside the cluster on 2024-03-20.
+- Two events less than 8.4 s apart still count as one.
+
+Pyrocko's `Trace.peaks2` is meant to follow this rule but returns points on the
+flanks of the peaks, so it is not used.
 
 ## Second opinion
 

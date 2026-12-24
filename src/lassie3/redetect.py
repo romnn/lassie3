@@ -9,6 +9,11 @@ the same `Trace.peaks` call on the saved image function instead.
 A run refined by `lassie3.refine` is searched on its refined image function.
 Levels still count from the noise of the scan, so that a threshold means the
 same with and without refinement.
+
+Lassie takes the highest value within the search time after the threshold is
+crossed, so an event hides a weaker one shortly before or after it. The rule
+"strongest" takes the highest peak of the day first and drops others only
+within half the search time on either side, then goes on with the next.
 """
 
 from __future__ import annotations
@@ -53,11 +58,15 @@ class SavedRun:
         self.median = float(np.median(values))
         self.mad = float(np.median(np.abs(values - self.median)))
 
+        self.rule = settings.lassie_peaks or "lassie"
         refinement = rundir / "refined" / "refinement.json"
         if refinement.exists():
             from lassie3.refine import fine_grid
 
-            self.grid = fine_grid(config.grid, json.loads(refinement.read_text())["spacing_m"])
+            made = json.loads(refinement.read_text())
+            self.grid = fine_grid(config.grid, made["spacing_m"])
+            # Unless told otherwise, search a run the way it was made.
+            self.rule = settings.lassie_peaks or made.get("peaks", "lassie")
             self.windows = _load_windows(refinement.parent)
         self.maximum = max(float(values.ydata.max()) for values, _ in self.windows)
 
@@ -70,6 +79,8 @@ class SavedRun:
 
     def peaks(self, threshold: float) -> list[tuple[float, float, int]]:
         """Time, strength and grid node of every detection at `threshold`."""
+        if self.rule == "strongest":
+            return self._strongest(threshold)
         peaks = []
         for number, (values, nodes) in enumerate(self.windows):
             deltat = values.deltat
@@ -88,6 +99,29 @@ class SavedRun:
                 sample = int(round((time - values.tmin) / deltat))
                 if 0 <= sample < values.ydata.size:
                     peaks.append((time, strength, int(nodes.ydata[sample])))
+        return sorted(peaks)
+
+    def _strongest(self, threshold: float) -> list[tuple[float, float, int]]:
+        """Peaks in order of strength, none within half the search time of a stronger one.
+
+        Not pyrocko's `Trace.peaks2`, which is meant to do this but discards the
+        maxima and returns points on their flanks.
+        """
+        values = np.concatenate([values.ydata for values, _ in self.windows])
+        nodes = np.concatenate([nodes.ydata for _, nodes in self.windows])
+        times = np.concatenate([
+            values.tmin + np.arange(values.ydata.size) * values.deltat for values, _ in self.windows
+        ])
+        inner = values[1:-1]
+        tops = 1 + np.flatnonzero((inner > threshold) & (inner >= values[:-2]) & (inner > values[2:]))
+        reach = self.search_time / 2.0
+        free = np.ones(values.size, dtype=bool)
+        peaks = []
+        for top in tops[np.argsort(-values[tops], kind="stable")]:
+            if free[top]:
+                start, stop = np.searchsorted(times, (times[top] - reach, times[top] + reach))
+                free[start:stop] = False
+                peaks.append((float(times[top]), float(values[top]), int(nodes[top])))
         return sorted(peaks)
 
     def _event(self, time: float, strength: float, node: int) -> Event:

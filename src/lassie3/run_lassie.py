@@ -261,6 +261,9 @@ def run(settings: RunSettings, force: bool = False) -> Path:
 
     if settings.lassie_refine:
         return _run_refined(settings, turd)
+    if settings.lassie_peaks == "strongest":
+        raise SystemExit("--lassie-peaks strongest needs --lassie-refine: without it Lassie itself "
+                         "chooses the detections")
 
     threshold = settings.lassie_detector_threshold
     if threshold == "auto":
@@ -309,7 +312,11 @@ def _run_refined(settings: RunSettings, turd: Path) -> Path:
     config.detector_threshold = float(threshold)
     lassie_config.write_config(config, str(turd / "config.yaml"))
     _write_provenance(settings, config, turd)
-    count = SavedRun(settings).write(float(threshold), turd)
+    saved = SavedRun(settings)
+    count = saved.write(float(threshold), turd)
+    # So that searching the run again follows the same rule.
+    made = turd / "refined" / "refinement.json"
+    made.write_text(json.dumps(json.loads(made.read_text()) | {"peaks": saved.rule}, indent=2))
     logger.info("%d detections above %.2f after refinement", count, threshold)
     return turd
 

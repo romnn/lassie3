@@ -145,6 +145,11 @@ class RunSettings:
     #: search is refined (`lassie3.refine`); None keeps stock Lassie.
     lassie_refine: float | None = None
 
+    #: How detections are chosen from a refined image function: "lassie" or
+    #: "strongest" (`lassie3.redetect`). None is "lassie" for a new run, and
+    #: whatever a finished run was made with when it is searched again.
+    lassie_peaks: str | None = None
+
     #: Qseek defaults to "MAD", a noise-adaptive threshold on the semblance.
     qseek_detection_threshold: str | float = "MAD"
 
