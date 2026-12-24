@@ -199,12 +199,18 @@ or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
   so that they do not mix with the 2024 data. The scripts in `scripts/` use the
   standard folders only.
 - **Another region:** the search volume reaches 25 km from 50.32° N, 12.35° E in
-  each direction. For sources outside it, change the volume
-  (`FULL_APERTURE_GRID`), the channels and the velocity model in
-  `src/lassie3/settings.py`. PhaseNet, the refinement and the threshold rule
-  need no change. For `fetch-catalog`, also change the catalog region
-  (`SEARCH_REGION` in `src/lassie3/reference.py`); for `ssst-terms`, use your own
-  catalog.
+  each direction and 20 km down. `--center LAT LON` moves it, in steps 1 to 3
+  and for `ssst-terms`. Give a velocity model of the region with
+  `--velocity-model`, and use your own catalog for `ssst-terms`. PhaseNet, the
+  refinement and the threshold rule need no change. Only `HH?` channels are read
+  (`channels` in `src/lassie3/settings.py`). Example, the Mörsdorf swarm:
+
+  ```sh
+  lassie3 --center 50.10 7.355 --velocity-model data_moersdorf/zhang-initial-1d.nd \
+      --data-dir data_moersdorf --results-dir results/moersdorf --day 2024-11-02 prepare
+  ```
+
+  Check Vp/Vs of the model first: a wrong ratio shifts all locations.
 - **Your own catalog for the station terms:** `ssst-terms --catalog PATH` learns
   from it instead of WBNET. PATH is a Nordic file as written by SEISAN, a folder
   of them, or a CSV table with the columns `time` (UTC), `latitude`, `longitude`,
@@ -1123,9 +1129,10 @@ used it for this table. An event counts as found when a detection of its own lie
 the Collm catalog, which has 185 events at Triebel on the other eight days; WBNET
 has 48. Of its 261 events in the whole search volume, 186 had enough picks to be
 used. The median depth error at Triebel falls to 0.25 km for Lassie and 0.20 km
-for Qseek, and the number of events found stays the same to within one. At Luby the locations then agree with the Collm catalog instead of WBNET.
-The two catalogs differ there by about 0.6 km and 1 km in depth, and the terms
-cannot tell which is right. These terms are made with `ssst-terms --catalog`, see
+for Qseek, and the number of events found stays the same to within one. At Luby
+the locations then agree with the Collm catalog instead of WBNET. The two
+catalogs differ there by about 0.6 km and 1 km in depth, and the terms cannot
+tell which is right. These terms are made with `ssst-terms --catalog`, see
 "Other days, stations and regions".
 
 The false alarms of 2020-12-31 were counted with the terms from the Collm
@@ -1135,6 +1142,46 @@ Catalog: Wendt, S. (2025), *Earthquakes in Saxony (Germany) and surroundings fro
 2006 up to 2023 -- onsets and locations*, Universität Leipzig,
 [doi:10.25532/OPARA-771](https://doi.org/10.25532/OPARA-771), CC BY-NC-ND 4.0. It
 is not part of this repository.
+
+## A third region: the Mörsdorf swarm in the Hunsrück
+
+A swarm has been active near Mörsdorf since 2024 (Laumann et al. 2026). The two
+days with the most events in its catalog, 14 each, were run with the settings of
+the guide, `--center 50.10 7.355` and nine open stations at 12 to 38 km: BQ.BGG
+and NAST, LE.PYRM, BEUR, OCHT, ABH, OMED and LAGB, and 2D.DREA. The catalog was made with
+Qseek and up to 55 stations and relocated with HypoDD, so it is not independent
+of Qseek. The station terms were learned from it, from 67 events on the other
+eleven days.
+
+| | 2024-11-02 Lassie | 2024-11-02 Qseek | 2025-09-28 Lassie | 2025-09-28 Qseek |
+|---|---:|---:|---:|---:|
+| Catalogued events found | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 |
+| Further events within 5 km of the swarm | 5 | 6 | 3 | 7 |
+| False alarms on the time-shifted day | 0 | 2 | 0 | 0 |
+| Median error, epicentre / depth [km] | 0.13 / 0.22 | 0.10 / 0.19 | 0.15 / 0.29 | 0.11 / 0.17 |
+| the same without station terms [km] | 1.97 / 0.58 | 1.96 / 0.42 | 1.98 / 0.58 | 2.14 / 0.40 |
+
+- **The further events are real.** There are 14 in all. Their waveforms resemble
+  those of catalogued events of the day (correlation 0.39 to 0.79, median of six
+  stations); noise reaches at most 0.18.
+- **Events close together:** Lassie misses one of them, about magnitude 0.6,
+  because a stronger event came 5.6 s earlier. In this volume it keeps only the
+  strongest event within about 11 s.
+- **The errors show consistency, not absolute accuracy,** because the terms come
+  from the same catalog. Without them, both programs place the swarm about 2 km
+  southeast of it.
+- **Ochtendung zone:** on 2024-11-02 Lassie also found 31 of the 32 events of the
+  East Eifel catalog (Petersen et al. 2026), most of them 24.5 km north of the
+  swarm. Qseek discards detections at the edge of the search volume.
+- **Velocity model:** the start model of Zhang et al. (2025), Vp/Vs 1.61. The
+  recordings give 1.616 ± 0.007. The Eifel model of the Qseek supplement has 1.53
+  and doubles the misfit of the arrival times (0.30 instead of 0.15 s).
+
+Sources: paper [doi:10.1785/0320260021](https://doi.org/10.1785/0320260021), its
+catalog [doi:10.5281/zenodo.20037987](https://doi.org/10.5281/zenodo.20037987),
+East Eifel catalog
+[doi:10.5281/zenodo.21337033](https://doi.org/10.5281/zenodo.21337033), velocity
+model [zenodo.org/records/14832044](https://zenodo.org/records/14832044).
 
 ## Second opinion
 

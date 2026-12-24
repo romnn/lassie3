@@ -19,6 +19,8 @@ def _settings(args: argparse.Namespace) -> RunSettings:
         settings = replace(settings, results_dir=args.results_dir.resolve())
     if args.data_dir:
         settings = replace(settings, data_dir=args.data_dir.resolve())
+    if args.center:
+        settings = replace(settings, grid=replace(settings.grid, lat=args.center[0], lon=args.center[1]))
     if args.lassie_spacing:
         settings = replace(settings, grid=replace(settings.grid, lassie_spacing=args.lassie_spacing))
     if args.lassie_cf:
@@ -81,6 +83,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path,
                         help="where the waveform archive and StationXML live (default: data_icdp_eger/); "
                              "use it with a --results-dir of its own")
+    parser.add_argument("--center", type=float, nargs=2, metavar=("LAT", "LON"),
+                        help="centre of the search volume, for another region (default: 50.32 12.35); its size "
+                             "stays 50 x 50 km and 20 km in depth")
     parser.add_argument("--lassie-spacing", type=float, metavar="METRES",
                         help="Lassie grid node spacing (default from settings, 2000)")
     parser.add_argument("--lassie-cf", choices=["classic", "phasenet", "combined"],
