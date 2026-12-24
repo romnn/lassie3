@@ -9,7 +9,6 @@ import numpy as np
 from pyrocko import model as pyrocko_model
 from pyrocko import orthodrome as od
 
-from lassie3 import reference
 from lassie3.settings import RunSettings
 from lassie3.ssst import Pick, StationTerms
 
@@ -24,6 +23,8 @@ def plot_terms(
     picks: list[Pick],
     events: list[dict],
     path: Path,
+    held_out: list[dict],
+    source: str,
 ) -> Path:
     import matplotlib
 
@@ -34,7 +35,7 @@ def plot_terms(
     fig, axes = plt.subplots(2, 3, figsize=(21, 12.5))
     (ax_map, ax_bars, ax_hist), (ax_p, ax_s, ax_text) = axes
 
-    _plot_map(ax_map, settings, terms, picks, events, stations)
+    _plot_map(ax_map, settings, terms, picks, events, stations, held_out)
     _plot_static(ax_bars, terms)
     _plot_histograms(ax_hist, picks, terms)
 
@@ -45,7 +46,7 @@ def plot_terms(
     _plot_text(ax_text, terms)
 
     fig.suptitle(
-        f"Station terms for {settings.day_str}, learned from WBNET events on the other days — "
+        f"Station terms for {settings.day_str}, learned from {source} events on the other days — "
         f"{terms.meta.get('n_events_with_terms', 0)} events, "
         f"{terms.meta.get('n_picks_kept', 0)} of {terms.meta.get('n_picks', 0)} PhaseNet picks kept",
         fontsize=13,
@@ -64,7 +65,7 @@ def _search_box(settings: RunSettings):
     return od.ne_to_latlon(grid.lat, grid.lon, north, east)
 
 
-def _plot_map(axis, settings, terms, picks, events, stations) -> None:
+def _plot_map(axis, settings, terms, picks, events, stations, held_out) -> None:
     used = {p.event for p in picks if p.kept}
     lat = np.array([e["lat"] for e in events])
     lon = np.array([e["lon"] for e in events])
@@ -76,9 +77,8 @@ def _plot_map(axis, settings, terms, picks, events, stations) -> None:
     if mask.any():
         handle = axis.scatter(lon[mask], lat[mask], s=14, c=day[mask], cmap="viridis", label=f"reference events used ({mask.sum()})")
         bar = axis.figure.colorbar(handle, ax=axis, fraction=0.04, pad=0.02)
-        bar.set_label("day of March 2024")
+        bar.set_label("day of the month")
 
-    held_out = reference.load(settings)
     if held_out:
         axis.scatter([e["lon"] for e in held_out], [e["lat"] for e in held_out], marker="*", s=110,
                      c="gold", edgecolors="black", linewidths=0.5, zorder=6,
@@ -190,7 +190,7 @@ def _plot_text(axis, terms) -> None:
         f"search window: ±{terms.settings.search_window[0]:g} s (P), ±{terms.settings.search_window[1]:g} s (S) around the Cake arrival",
         f"minimum pick probability: {terms.settings.min_probability:g}",
         "",
-        "residual = pick − (origin time + Cake travel time from the WBNET hypocentre)",
+        "residual = pick − (origin time + Cake travel time from the catalogued hypocentre)",
         "per event, the mean over all its picks is removed (origin-time freedom)",
         f"outliers beyond {terms.settings.outlier_level:g} robust σ per phase are rejected, then demeaned again",
         "",

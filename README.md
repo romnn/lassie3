@@ -202,10 +202,23 @@ or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
   each direction. For sources outside it, change the volume
   (`FULL_APERTURE_GRID`), the channels and the velocity model in
   `src/lassie3/settings.py`. PhaseNet, the refinement and the threshold rule
-  need no change. For `ssst-terms` and `fetch-catalog`,
-  also change the catalog region (`SEARCH_REGION` in
-  `src/lassie3/reference.py`) and the catalog author, which is `WBNET` here
-  (`training_events` in `src/lassie3/ssst.py`).
+  need no change. For `fetch-catalog`, also change the catalog region
+  (`SEARCH_REGION` in `src/lassie3/reference.py`); for `ssst-terms`, use your own
+  catalog.
+- **Your own catalog for the station terms:** `ssst-terms --catalog PATH` learns
+  from it instead of WBNET. PATH is a Nordic file as written by SEISAN, a folder
+  of them, or a CSV table with the columns `time` (UTC), `latitude`, `longitude`,
+  `depth_km` and, if known, `magnitude`. Of its events, those inside the search
+  volume on the other days with recordings are used:
+
+  ```sh
+  lassie3 --day 2020-12-31 --data-dir data_oelsnitz_2020 --results-dir results/oelsnitz \
+      ssst-terms --catalog catalogs/Colm_Catalog
+  ```
+
+  The terms go to a folder that carries the name of the catalog, here
+  `results/oelsnitz/ssst/eger-2020-12-31-Colm_Catalog/terms.json`. Give this file
+  to `--station-terms`.
 
 ### Good to know
 
@@ -1108,11 +1121,12 @@ used it for this table. An event counts as found when a detection of its own lie
 
 **Terms from another catalog.** For 2020-12-31 the terms were also learned from
 the Collm catalog, which has 185 events at Triebel on the other eight days; WBNET
-has 48. The median depth error there falls to 0.25 km for Lassie
-and 0.20 km for Qseek, and the number of events found stays the same to within
-one. At Luby the locations then agree with the Collm catalog instead of WBNET.
+has 48. Of its 261 events in the whole search volume, 186 had enough picks to be
+used. The median depth error at Triebel falls to 0.25 km for Lassie and 0.20 km
+for Qseek, and the number of events found stays the same to within one. At Luby the locations then agree with the Collm catalog instead of WBNET.
 The two catalogs differ there by about 0.6 km and 1 km in depth, and the terms
-cannot tell which is right. `ssst-terms` itself only reads WBNET so far.
+cannot tell which is right. These terms are made with `ssst-terms --catalog`, see
+"Other days, stations and regions".
 
 The false alarms of 2020-12-31 were counted with the terms from the Collm
 catalog.

@@ -35,6 +35,7 @@ from pyrocko import model as pyrocko_model
 from pyrocko import orthodrome as od
 
 from lassie3 import reference
+from lassie3.catalog_file import CatalogFile
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -200,13 +201,14 @@ def bicube(distance: np.ndarray, cutoff: float) -> np.ndarray:
     return np.maximum(1.0 - (distance / cutoff) ** 3, 0.0) ** 3
 
 
-def terms_dir(settings: RunSettings) -> Path:
+def terms_dir(settings: RunSettings, catalog: CatalogFile | None = None) -> Path:
     """Where the terms for the run's day live; independent of the run tag."""
-    return settings.results_dir / "ssst" / f"eger-{settings.day_str}"
+    name = f"eger-{settings.day_str}" + (f"-{catalog.name}" if catalog else "")
+    return settings.results_dir / "ssst" / name
 
 
-def terms_path(settings: RunSettings) -> Path:
-    return terms_dir(settings) / "terms.json"
+def terms_path(settings: RunSettings, catalog: CatalogFile | None = None) -> Path:
+    return terms_dir(settings, catalog) / "terms.json"
 
 
 def training_days(settings: RunSettings) -> list[dt.date]:
@@ -224,28 +226,39 @@ def training_days(settings: RunSettings) -> list[dt.date]:
     return sorted(day for day in days if day != settings.day)
 
 
-def training_events(settings: RunSettings, days: list[dt.date]) -> list[dict]:
-    """WBNET hypocentres on the training days, fetched per day and cached.
+def reference_events(settings: RunSettings, catalog: CatalogFile | None = None) -> list[dict]:
+    """Numbered events of the settings' day: WBNET from the cached ISC list, or those of `catalog`.
 
     PRU entries are dropped: they duplicate WBNET events with a regional
     location and a fixed 10 km depth, which would put a bias straight into the
     residuals.
     """
+    listed = catalog.load(settings) if catalog else reference.load(settings)
+    return [
+        dict(event, id=f"{settings.day_str}-{index:03d}")
+        for index, event in enumerate(listed)
+        if catalog or event["author"] == "WBNET"
+    ]
+
+
+def training_events(
+    settings: RunSettings, days: list[dt.date], catalog: CatalogFile | None = None
+) -> list[dict]:
+    """Reference hypocentres on the training days; WBNET's are fetched per day and cached."""
     events = []
     for day in days:
         day_settings = replace(settings, day=day, hours=24.0)
-        reference.fetch(day_settings)
-        for index, event in enumerate(reference.load(day_settings)):
-            if event["author"] != "WBNET":
-                continue
+        if catalog is None:
+            reference.fetch(day_settings)
+        for event in reference_events(day_settings, catalog):
             # Checked on the event's own time as well as on the day list, so
             # the evaluation window can never leak in through a cached
             # catalog or an odd `hours` setting.
             if settings.tmin <= event["time"] < settings.tmax:
                 continue
-            event = dict(event, id=f"{day.isoformat()}-{index:03d}")
             events.append(event)
-    logger.info("%d WBNET reference events on %d training days", len(events), len(days))
+    logger.info("%d %s reference events on %d training days", len(events), catalog.name if catalog else "WBNET",
+                len(days))
     return events
 
 
@@ -504,11 +517,16 @@ def derive(
     days: list[dt.date] | None = None,
     limit: int | None = None,
     force: bool = False,
+    catalog: CatalogFile | None = None,
 ) -> Path:
-    """Run the measurement pass and write `terms.json`, `picks.csv` and a figure."""
+    """Run the measurement pass and write `terms.json`, `picks.csv` and a figure.
+
+    The reference events are WBNET's unless a `catalog` is given, whose terms go
+    to a folder of their own.
+    """
     terms_settings = terms_settings or TermsSettings()
-    out_dir = terms_dir(settings)
-    out = terms_path(settings)
+    out_dir = terms_dir(settings, catalog)
+    out = terms_path(settings, catalog)
     if out.exists() and not force:
         logger.info("station terms exist at %s (use --force to redo)", out)
         return out
@@ -520,7 +538,7 @@ def derive(
         # whichever way the days were chosen.
         logger.warning("dropping %s from the training days: it is the evaluation day", settings.day_str)
         days = [day for day in days if day != settings.day]
-    events = training_events(settings, days)
+    events = training_events(settings, days, catalog)
     if not events:
         raise RuntimeError("no reference events on the training days")
 
@@ -539,7 +557,7 @@ def derive(
         "picker": "SeisBench PhaseNet 'original', zero-phase %g-%g Hz" % terms_settings.bandpass,
         "velocity_model": str(settings.velocity_model_file),
         "stations_file": str(settings.stations_file),
-        "reference_catalog": "ISC event service, author WBNET",
+        "reference_catalog": str(catalog) if catalog else "ISC event service, author WBNET",
     }
     terms = build_terms(settings, terms_settings, events, picks, meta)
     terms.save(out)
@@ -547,11 +565,13 @@ def derive(
 
     from lassie3.ssst_plot import plot_terms
 
-    plot_terms(settings, terms, picks, events, out_dir / "terms.png")
+    plot_terms(settings, terms, picks, events, out_dir / "terms.png",
+               held_out=catalog.load(settings) if catalog else reference.load(settings),
+               source=catalog.name if catalog else "WBNET")
 
     # Kept apart from terms.json, which the detector runs hash into their
     # input manifests.
-    held_out, held_out_picks = held_out_check(settings, terms, terms_settings)
+    held_out, held_out_picks = held_out_check(settings, terms, terms_settings, catalog)
     (out_dir / "held-out.json").write_text(json.dumps(held_out, indent=2))
     write_picks(held_out_picks, out_dir / "held-out-picks.csv")
     logger.info("held-out check on %s: %s", settings.day_str, held_out)
@@ -562,20 +582,17 @@ def held_out_check(
     settings: RunSettings,
     terms: StationTerms,
     terms_settings: TermsSettings,
+    catalog: CatalogFile | None = None,
 ) -> tuple[dict, list[Pick]]:
     """Do the terms predict the evaluation day's own residuals?
 
-    The evaluation day's WBNET events never entered the terms, so measuring
+    The evaluation day's reference events never entered the terms, so measuring
     their residuals the same way and subtracting the term at each hypocentre
     tests the terms directly, independent of either detector: a residual
     scatter that shrinks says the terms carry structure that generalises, one
     that grows says they are fitting noise or the wrong day.
     """
-    events = [
-        dict(event, id=f"{settings.day_str}-{index:03d}")
-        for index, event in enumerate(reference.load(settings))
-        if event["author"] == "WBNET"
-    ]
+    events = reference_events(settings, catalog)
     if not events:
         return {"n_events": 0}, []
     picks = demean_and_reject(measure_picks(settings, terms_settings, events), terms_settings)

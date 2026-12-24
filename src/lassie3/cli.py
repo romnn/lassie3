@@ -155,6 +155,10 @@ def main(argv: list[str] | None = None) -> int:
                            help="minimum PhaseNet probability for a pick (default 0.3)")
     terms_cmd.add_argument("--train-days", type=_day, nargs="*", default=None, metavar="YYYY-MM-DD",
                            help="days to learn from (default: every day with data except DAY)")
+    terms_cmd.add_argument("--catalog", type=Path, nargs="+", metavar="PATH",
+                           help="learn from your own catalog instead of WBNET: Nordic (SEISAN) files, a folder "
+                                "of them, or CSV with time, latitude, longitude, depth_km; the terms then go to "
+                                "ssst/eger-DAY-NAME, NAME being that of the file or folder")
     terms_cmd.add_argument("--limit", type=int,
                            help="use only the first N reference events, for a quick check")
     terms_cmd.add_argument("--force", action="store_true", help="re-derive even if terms.json exists")
@@ -228,7 +232,13 @@ def main(argv: list[str] | None = None) -> int:
                 outlier_level=args.outlier_level,
                 min_probability=args.min_probability,
             )
-            path = derive(settings, terms_settings, days=args.train_days, limit=args.limit, force=args.force)
+            catalog = None
+            if args.catalog:
+                from lassie3.catalog_file import CatalogFile
+
+                catalog = CatalogFile(args.catalog)
+            path = derive(settings, terms_settings, days=args.train_days, limit=args.limit, force=args.force,
+                          catalog=catalog)
             print(render_terms(StationTerms.load(path)))
             held_out = path.parent / "held-out.json"
             if held_out.exists():
