@@ -834,6 +834,25 @@ python scripts/compare_methods.py              # all tables
 python scripts/plot_methods.py                 # figures; also with 1km or octree
 ```
 
+For another day, prepare it with `lassie3 --day`, then give the same day to
+`shift_stations.py` for the false alarm test, and to the other two scripts once
+the runs are made. `run_methods.sh` covers the test day only. The tables list
+the methods whose runs exist, on the real day and on the shifted one:
+
+```sh
+lassie3 --day 2024-03-21 prepare
+python scripts/shift_stations.py 2024-03-21
+# ... the runs of the day, with and without --results-dir results/shifted ...
+python scripts/compare_methods.py 2024-03-21
+python scripts/plot_methods.py octree 2024-03-21
+```
+
+Run the shifted day with the threshold of the real one (`run-lassie
+--lassie-threshold`, the value is in the real run's log). On a day with many
+earthquakes the shifts spread them over many more moments, which raises the
+noise level. A threshold derived from it is too high, so that the octree
+refines too little and false alarms are undercounted.
+
 ## Octree refinement
 
 `--lassie-refine 250` gives Lassie the second half of Qseek's design, the

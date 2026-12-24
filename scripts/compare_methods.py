@@ -6,8 +6,11 @@ Expects the runs listed in the README section "PhaseNet inside Lassie"; a method
 without runs is left out.
 
     uv run python scripts/compare_methods.py
+    uv run python scripts/compare_methods.py 2024-03-21     # another day
 """
 
+import datetime as dt
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 
@@ -16,9 +19,11 @@ import numpy as np
 from lassie3.compare import read_qseek
 from lassie3.redetect import SavedRun
 from lassie3.reference import accuracy, load, nearest, recall
-from lassie3.settings import RESULTS_DIR, RunSettings
+from lassie3.settings import DEFAULT_DAY, RESULTS_DIR, RunSettings
 
-BASE = RunSettings()
+#: The day may be given on the command line, before or after other words.
+DAY = next((dt.date.fromisoformat(word) for word in sys.argv[1:] if word[:2] == "20"), DEFAULT_DAY)
+BASE = RunSettings(day=DAY)
 SHIFTED = replace(BASE, results_dir=RESULTS_DIR / "shifted")
 REFERENCE = load(BASE)
 
@@ -132,6 +137,8 @@ def evaluate_other(name: str) -> dict:
         return {} if run is None else {"grid": row(f"{name}, 40 MAD", run.detect(run.level(40)), None)}
     runs = [[saved(where, tag) for where, tag in zip((BASE, SHIFTED), METHODS[method])]
             for method in ("classic", "phasenet")]
+    if any(run is None for pair in runs for run in pair):
+        return {}
     rows = {}
     for k in (30, 20, 15):
         classic, phasenet = ([run.detect(pair[0].level(k)) for run in pair] for pair in runs)

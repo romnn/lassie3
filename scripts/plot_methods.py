@@ -3,6 +3,7 @@
     uv run python scripts/plot_methods.py           # original, PhaseNet and combined signals, 2 km grid
     uv run python scripts/plot_methods.py 1km       # the same with locations from the 1 km runs
     uv run python scripts/plot_methods.py octree    # PhaseNet and station terms: fixed grids, octree, Qseek
+    uv run python scripts/plot_methods.py octree 2024-03-21     # another day; methods without runs are left out
 """
 
 import sys
@@ -71,8 +72,10 @@ def offsets(events):
 
 
 def main() -> None:
-    figure = sys.argv[1] if len(sys.argv) > 1 else ""
+    figure = next((word for word in sys.argv[1:] if word in FIGURES), "")
     title, methods = FIGURES[figure]
+    methods = [m for m in methods if m.qseek or saved(BASE, m.located) is not None]
+    columns = max(2, len(methods))
 
     located, counted = {}, {}
     for method in methods:
@@ -88,8 +91,8 @@ def main() -> None:
 
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": MUTED, "text.color": INK,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
-    fig = plt.figure(figsize=(16, 15), facecolor="white")
-    grid = fig.add_gridspec(3, 4, height_ratios=(1, 1, 1.05), hspace=0.32, wspace=0.22,
+    fig = plt.figure(figsize=(16 if columns > 2 else 13, 15), facecolor="white")
+    grid = fig.add_gridspec(3, columns, height_ratios=(1, 1, 1.05), hspace=0.32, wspace=0.22,
                             left=0.055, right=0.985, top=0.9, bottom=0.055)
     reference = offsets(REFERENCE)
     for column, method in enumerate(methods):
@@ -123,7 +126,7 @@ def main() -> None:
             if row == 0:
                 axis.set_title(f"{method.label}\n{method.search}", fontsize=12, loc="left", color=INK)
 
-    axis = fig.add_subplot(grid[2, :2])
+    axis = fig.add_subplot(grid[2, : columns // 2])
     for method in counted:
         if method.qseek:
             real, false = (np.sort([e.strength for e in events])[::-1] for events in counted[method])
@@ -150,7 +153,7 @@ def main() -> None:
     axis.spines[["top", "right"]].set_visible(False)
     axis.legend(frameon=False, loc="lower right", fontsize=10.5)
 
-    axis = fig.add_subplot(grid[2, 2:])
+    axis = fig.add_subplot(grid[2, columns // 2 :])
     ticks = []
     for row, method in enumerate(counted):
         if method.qseek:
@@ -172,7 +175,7 @@ def main() -> None:
     axis.set_ylim(len(ticks) - 0.5, -0.7)
     axis.set_xlim(0)
     axis.set_xlabel("strength of each reference event / strongest false alarm")
-    axis.set_title("How clearly the 13 reference events stand out", fontsize=12, loc="left")
+    axis.set_title(f"How clearly the {len(REFERENCE)} reference events stand out", fontsize=12, loc="left")
     axis.grid(axis="x", color=GRID, lw=0.8)
     axis.spines[["top", "right"]].set_visible(False)
     box = axis.get_position()
@@ -180,7 +183,7 @@ def main() -> None:
 
     fig.suptitle(f"ICDP Eger {BASE.day_str}: {title}",
                  x=0.055, ha="left", fontsize=15)
-    fig.text(0.055, 0.943, "Crosses: the 13 ISC reference events. Coloured markers: the matching detections. "
+    fig.text(0.055, 0.943, f"Crosses: the {len(REFERENCE)} ISC reference events. Coloured markers: the matching detections. "
              "×n: events placed on the same grid node.", color=MUTED, fontsize=11)
     out = BASE.results_dir / f"comparison-methods-{BASE.run_name}{'-' + figure if figure else ''}.png"
     fig.savefig(out, dpi=130)
