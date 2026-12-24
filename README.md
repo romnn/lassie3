@@ -157,8 +157,9 @@ The third day belongs to another source, the swarm near Oelsnitz/Triebel, and
 is the reason for the minimum: it was so quiet that 40 MAD corresponds to 1.4,
 less than one station can reach. Without the minimum, the run gives 297
 detections there and 668 on the shifted day. In the example, 40 MAD corresponds
-to 3.0. The minimum was chosen with these three days in view, so check it on
-your own data.
+to 3.0. The minimum was chosen with these three days in view. On 2020-12-31,
+which was not used for that, 40 MAD corresponds to 2.0; the minimum leaves 293
+of 370 detections and 14 of 300 false alarms.
 
 The noise level is measured on the run itself, so **use whole days**. A quiet
 night hour alone has much less noise, and the threshold drops with it, down to
@@ -212,6 +213,9 @@ or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
   them again when either changes, or when you leave out or add stations, with
   `ssst-terms --force`; without `--force`, an existing file is kept. Farther than 3 km from the events they were
   learned from, only an average correction per station remains.
+- **The locations follow the catalog the terms were learned from.** They improve
+  on it only as far as its systematic errors allow; two catalogs that differ
+  give two sets of locations, see "Another source region".
 - **Without station terms, a refinement gains little** over a 1 km grid here,
   because the travel times then limit the location. With Lassie's own signals
   it gains little in any case, because they are too broad in time.
@@ -1062,6 +1066,61 @@ in the cluster, counted as above:
 
 Pyrocko's `Trace.peaks2` is meant to follow this rule but returns points on the
 flanks of the peaks, so it is not used.
+
+## Another source region: Oelsnitz/Triebel
+
+In December 2020 a swarm was active south of Triebel, southwest of Oelsnitz,
+about 25 km west of the sources of March 2024, while a larger one continued near
+Luby. The extended Lassie and Qseek were run on two of its days with the settings
+of the guide (40 MAD with the minimum of 3, `--lassie-refine 250`,
+`--lassie-peaks strongest`) and nine open stations: SX.GUNZ, MULD, ROHR, TANN,
+TRIB, WERD and WERN, TH.PLN and CZ.NKC. SX.TRIB is 1.6 km from the swarm.
+
+The reference at Triebel is the manual catalog of S. Wendt, Collm observatory
+(Leipzig), which used up to 17 stations, some of them not open. Neither program
+used it for this table. An event counts as found when a detection of its own lies within
+2 s. The station terms were learned from the WBNET events of eight other days.
+
+| | 2020-12-22 Lassie | 2020-12-22 Qseek | 2020-12-31 Lassie | 2020-12-31 Qseek |
+|---|---:|---:|---:|---:|
+| Detections (Qseek: pick-supported) | 172 | 293 | 293 | 411 |
+| of these within 5 s of a stronger one | 0 | 131 | 0 | 138 |
+| False alarms on the time-shifted day | 5 | 2 | 14 | 2 |
+| **Triebel:** manual events found | 44 of 76 | 42 of 76 | 70 of 95 | 67 of 95 |
+| with ML ≥ 0 | 23 of 26 | 24 of 26 | 16 of 18 | 17 of 18 |
+| Separate detections within 5 km | 45 | 42 | 68 | 65 |
+| of these in the manual catalog | 43 | 40 | 67 | 65 |
+| Median error, epicentre / depth [km] | 0.34 / 0.35 | 0.34 / 0.39 | 0.37 / 0.35 | 0.33 / 0.39 |
+| **Luby:** WBNET events found | 40 of 42 | 42 of 42 | 48 of 54 | 50 of 54 |
+| Median error, epicentre / depth [km] | 0.10 / 0.10 | 0.12 / 0.13 | 0.13 / 0.10 | 0.08 / 0.06 |
+
+- Nearly all detections at Triebel are confirmed by the manual catalog. The two
+  that are missing in it on 2020-12-22 were found by both programs.
+- Most of the missed events are smaller than ML -0.4. Those with ML ≥ 0 all lie
+  within 7 s of a stronger event at one of the two sources.
+- Some weak detections lie between the two sources. Qseek places most of them at
+  or near Luby, so they are probably badly located and not a third source.
+- With at most 5 false alarms, Lassie and Qseek give 167 and 168 separate events
+  at the two sources on the first day. On the second, Qseek is ahead with 272 to
+  252.
+- Without station terms, the median depth error at Triebel on 2020-12-22 is
+  0.90 km for Lassie and 1.07 km for Qseek.
+
+**Terms from another catalog.** For 2020-12-31 the terms were also learned from
+the Collm catalog, which has 185 events at Triebel on the other eight days; WBNET
+has 48. The median depth error there falls to 0.25 km for Lassie
+and 0.20 km for Qseek, and the number of events found stays the same to within
+one. At Luby the locations then agree with the Collm catalog instead of WBNET.
+The two catalogs differ there by about 0.6 km and 1 km in depth, and the terms
+cannot tell which is right. `ssst-terms` itself only reads WBNET so far.
+
+The false alarms of 2020-12-31 were counted with the terms from the Collm
+catalog.
+
+Catalog: Wendt, S. (2025), *Earthquakes in Saxony (Germany) and surroundings from
+2006 up to 2023 -- onsets and locations*, Universität Leipzig,
+[doi:10.25532/OPARA-771](https://doi.org/10.25532/OPARA-771), CC BY-NC-ND 4.0. It
+is not part of this repository.
 
 ## Second opinion
 
