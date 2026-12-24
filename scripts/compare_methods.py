@@ -7,6 +7,10 @@ without runs is left out.
 
     uv run python scripts/compare_methods.py
     uv run python scripts/compare_methods.py 2024-03-21     # another day
+    uv run python scripts/compare_methods.py strongest      # octree runs searched with --lassie-peaks strongest
+
+Without `strongest` or `lassie`, an octree run is searched by the rule it was
+made with.
 """
 
 import datetime as dt
@@ -23,6 +27,8 @@ from lassie3.settings import DEFAULT_DAY, RESULTS_DIR, RunSettings
 
 #: The day may be given on the command line, before or after other words.
 DAY = next((dt.date.fromisoformat(word) for word in sys.argv[1:] if word[:2] == "20"), DEFAULT_DAY)
+#: Rule for choosing the detections of the octree runs; None keeps the runs' own.
+PEAKS = next((word for word in sys.argv[1:] if word in ("lassie", "strongest")), None)
 BASE = RunSettings(day=DAY)
 SHIFTED = replace(BASE, results_dir=RESULTS_DIR / "shifted")
 REFERENCE = load(BASE)
@@ -56,6 +62,8 @@ def saved(settings: RunSettings, tag: str) -> SavedRun | None:
     settings = replace(settings, tag=tag)
     if not (settings.run_dir("lassie") / f"{settings.run_name}.turd" / "inputs.json").exists():
         return None
+    if tag.endswith("octree"):
+        settings = replace(settings, lassie_peaks=PEAKS)
     return SavedRun(settings)
 
 
@@ -99,6 +107,11 @@ def evaluate_lassie(name: str) -> dict:
     real, shifted = (saved(where, tag) for where, tag in zip((BASE, SHIFTED), METHODS[name]))
     if real is None or shifted is None:
         return {}
+    if real.rule != shifted.rule:
+        raise SystemExit(f"{name}: the real day was searched by the rule {real.rule!r}, the shifted "
+                         f"one by {shifted.rule!r}; add `lassie` or `strongest` to use one for both")
+    if real.rule == "strongest":
+        name += ", strongest first"
     rows = {}
     for k in MULTIPLES:
         level = real.level(k)
@@ -151,6 +164,9 @@ def main() -> None:
     jobs += [(evaluate_other, name) for name in (*ONE_KILOMETRE, "confirmed")]
     with ProcessPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(_call, jobs))
+
+    print("Methods marked \"strongest first\" were searched with `--lassie-peaks strongest`, "
+          "the other Lassie runs by Lassie's own rule.")
 
     def table(title: str, *keys, head: str = HEAD) -> None:
         print(f"\n### {title}\n\n{head}")

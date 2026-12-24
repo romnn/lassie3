@@ -4,6 +4,7 @@
     uv run python scripts/plot_methods.py 1km       # the same with locations from the 1 km runs
     uv run python scripts/plot_methods.py octree    # PhaseNet and station terms: fixed grids, octree, Qseek
     uv run python scripts/plot_methods.py octree 2024-03-21     # another day; methods without runs are left out
+    uv run python scripts/plot_methods.py octree strongest      # octree run searched with --lassie-peaks strongest
 """
 
 import sys
@@ -75,6 +76,9 @@ def main() -> None:
     figure = next((word for word in sys.argv[1:] if word in FIGURES), "")
     title, methods = FIGURES[figure]
     methods = [m for m in methods if m.qseek or saved(BASE, m.located) is not None]
+    rules = {"lassie": "Lassie's peak rule", "strongest": "strongest first"}
+    methods = [m if m.qseek or m.fixed else
+               replace(m, search=f"{m.search}, {rules[saved(BASE, m.located).rule]}") for m in methods]
     columns = max(2, len(methods))
 
     located, counted = {}, {}

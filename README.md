@@ -843,6 +843,17 @@ python scripts/compare_methods.py              # all tables
 python scripts/plot_methods.py                 # figures; also with 1km or octree
 ```
 
+An octree run is evaluated by the rule for choosing detections it was made
+with, which is Lassie's own for all runs of `run_methods.sh`. To evaluate them
+by the other rule (see "Events close together"), add `strongest`; the runs
+themselves stay as they are. `lassie` does the opposite. The tables and the
+octree figure name the rule:
+
+```sh
+python scripts/compare_methods.py strongest
+python scripts/plot_methods.py octree strongest
+```
+
 For another day, prepare it with `lassie3 --day`, then give the same day to
 `shift_stations.py` for the false alarm test, and to the other two scripts once
 the runs are made. `run_methods.sh` covers the test day only. The tables list
