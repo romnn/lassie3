@@ -126,27 +126,29 @@ with open("my-run.csv", "w", newline="") as file:
 in multiples of the noise level (MAD). A higher value gives fewer detections
 and fewer false alarms.
 
-On the test day (nine stations, 2024-03-20), a run with the settings of the
-example gives:
+With the settings of the example and nine stations, two days gave these
+detections; the false alarms were counted on the same day with the stations
+shifted in time:
 
-| `--lassie-mad-multiple` | detections | false alarms (same day with the stations shifted in time) |
-|---:|---:|---:|
-| 30 (default) | 148 | 53 |
-| 40 | 116 | 8 |
-| 50 | 100 | 0 |
-| 60 | 85 | 0 |
+| `--lassie-mad-multiple` | 2024-03-20 | false alarms | 2024-03-21 | false alarms |
+|---:|---:|---:|---:|---:|
+| 30 (default) | 148 | 53 | 495 | 74 |
+| 40 | 116 | 8 | 413 | 6 |
+| 50 | 100 | 0 | 357 | 0 |
+| 60 | 85 | 0 | 302 | 0 |
 
-All 13 catalog events are found at every one of these levels. With PhaseNet,
-40 to 50 is therefore a good start. Lassie's own signals need a lower value;
-there the default of 30 gave 38 detections and 1 false alarm.
+With PhaseNet, 40 to 50 is therefore a good start. Up to 50, all 13 catalog
+events of the first day and 61 of the 64 of the second are found. Lassie's own
+signals need a lower value; there the default of 30 gave 38 detections and 1
+false alarm on 2024-03-20.
 
 The noise level is measured on the run itself, so **use whole days**. A quiet
 night hour alone has much less noise, the threshold drops with it, and noise
-is reported as events: the first hour of 2024-03-21 with seven
-stations gives 51 detections at 40 MAD, of which only 4 would pass the threshold of the whole 20 March. These
-values were tested on one day only, so check them on your own data. An absolute
-threshold can be set with `--lassie-threshold` instead; 40 MAD corresponds to
-3.0 in the example.
+is reported as events: the first hour of 2024-03-21 with seven stations gives
+51 detections at 40 MAD, of which only 4 would pass the threshold of the whole
+20 March. These values were tested on two days of the same earthquake cluster
+only, so check them on your own data. An absolute threshold can be set with
+`--lassie-threshold` instead; 40 MAD corresponds to 3.0 in the example.
 
 To try other values, a finished run does not have to be repeated. This works
 at or above the value the run was made with. Close to the threshold, a new run
@@ -936,6 +938,57 @@ The limits stated above apply here too: one day, 13 events of one cluster and
 one set of time shifts. In addition, the station terms were learned from WBNET
 locations of the same cluster on other days, so part of the agreement with
 WBNET is built in; that Lassie and Qseek agree with each other is not.
+
+### A second day
+
+2024-03-21 is a harder test, with 64 catalog events (63 from WBNET) down to
+magnitude 0.0. Lassie (PhaseNet, octree) and Qseek ran with the settings of
+2024-03-20 and with station terms learned from the other days. The levels of 40
+and 50 MAD were fixed before the runs. Errors are medians against the WBNET
+events, and an event counts as found if it has a detection of its own within 2 s.
+
+| | Lassie, 03-20 | Lassie, 03-21 | Qseek, 03-20 | Qseek, 03-21 |
+|---|---:|---:|---:|---:|
+| catalog events found | 13 / 13 | 61 / 64 | 13 / 13 | 62 / 64 |
+| origin time | 0.029 s | 0.025 s | 0.005 s | 0.027 s |
+| epicentre | 0.21 km | 0.23 km | 0.18 km | 0.22 km |
+| depth | 0.15 km | 0.15 km | 0.06 km | 0.11 km |
+
+The locations hold up. The events in the cluster that both report are 0.15 km
+apart in the median.
+
+Qseek reports more detections on both days, but many of them are echoes: weaker
+detections within 5 s of a stronger one. Of its 549 pick-supported detections
+on 2024-03-21, 100 are of this kind. Only two of these lie within 3 km of the
+cluster, the others mostly 10 to 15 km away, at about half the strength. The
+time-shifted day cannot reveal them, because it has no coherent events that
+could cause any. So the table also counts the events in the cluster (within
+3 km of 50.373° N, 12.486° E, 10.1 km depth) without echoes:
+
+| false alarms allowed | | Lassie, 03-20 | Qseek, 03-20 | Lassie, 03-21 | Qseek, 03-21 |
+|---:|---|---:|---:|---:|---:|
+| 0 | all detections | 105 | 101 | 383 | 397 |
+| | cluster, no echoes | 94 | 85 | 372 | 380 |
+| 5 | all detections | 115 | 131 | 403 | 507 |
+| | cluster, no echoes | 97 | 89 | 385 | 422 |
+| 20 | all detections | 131 | 149 | 455 | 545 |
+| | cluster, no echoes | 105 | 93 | 428 | 436 |
+
+- **Neither detector is ahead on both days.** Lassie has 9 to 13 % more cluster
+  events on 2024-03-20, Qseek 2 to 10 % more on 2024-03-21.
+- **Lassie misses events that follow each other closely.** From the moment the
+  image function rises above the threshold, its peak search takes only the
+  strongest peak of the next 16.8 s. Of the 48 cluster events that only Qseek
+  has on 2024-03-21 at five false alarms, 29 lie that close to a Lassie
+  detection; the others are too weak for Lassie's threshold.
+- **The missed catalog events:** Lassie misses one of magnitude 0.29, 9 s before
+  a stronger one. Both miss one 3.4 s after another of similar size, and both
+  are 2.3 s off the only PRU entry, which is probably imprecise.
+- **The false alarm test is harder on a busy day.** The time shifts spread every
+  earthquake over nine moments, so the shifted day is almost three times as
+  noisy as the real one. It was run with the real day's threshold.
+
+Both days show the same cluster, so another region is still untested.
 
 ## Second opinion
 
