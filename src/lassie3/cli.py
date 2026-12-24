@@ -167,6 +167,25 @@ def main(argv: list[str] | None = None) -> int:
     terms_cmd.add_argument("--limit", type=int,
                            help="use only the first N reference events, for a quick check")
     terms_cmd.add_argument("--force", action="store_true", help="re-derive even if terms.json exists")
+    magnitudes = sub.add_parser("magnitudes", help="magnitudes of a finished run from restituted peak amplitudes")
+    magnitudes.add_argument("--detector", choices=("lassie", "qseek"), default="lassie",
+                            help="whose run to read (default: lassie); of Qseek only the pick-supported events")
+    magnitudes.add_argument("--scale", nargs="+", default=["iaspei"], metavar="NAME_OR_FILE",
+                            help="one or more magnitude scales, by name or as YAML files (default: iaspei); "
+                                 "--list-scales shows the names")
+    magnitudes.add_argument("--list-scales", action="store_true", help="show the scales that come with the program")
+    magnitudes.add_argument("--catalog", type=Path, nargs="+", metavar="PATH",
+                            help="compare with this catalog (formats as for ssst-terms) in addition to a fetched one")
+    magnitudes.add_argument("--highpass", type=float, default=2.0, metavar="HZ",
+                            help="corner of the high-pass applied to the ground motion (default: 2; use 1 or less "
+                                 "for events above about ML 3)")
+    magnitudes.add_argument("--min-probability", type=float, default=0.3,
+                            help="PhaseNet probability a station's P or S pick needs (default: 0.3)")
+    magnitudes.add_argument("--min-snr", type=float, default=2.0,
+                            help="peak amplitude over the peak of the noise before P (default: 2)")
+    magnitudes.add_argument("--min-stations", type=int, default=3, help="stations per event magnitude (default: 3)")
+    magnitudes.add_argument("--min-strength", type=float, metavar="LEVEL",
+                            help="leave out detections below this level or semblance")
     sub.add_parser("compare-ssst", help="four-way table and figure: each detector with and "
                                         "without station terms")
 
@@ -249,6 +268,31 @@ def main(argv: list[str] | None = None) -> int:
             if held_out.exists():
                 print(f"Held-out check on {settings.day_str}: {held_out.read_text()}")
             print(f"Station terms: {path}")
+        case "magnitudes":
+            from lassie3.magnitude import MagnitudeSettings, load_scales, scale_names
+            from lassie3.magnitude import run as run_magnitudes
+
+            if args.list_scales:
+                for scale in load_scales(scale_names()):
+                    low, high = scale.range_km
+                    print(f"{scale.name}: {scale.component} {scale.quantity}, {low:g} to {high:g} km; {scale.reference}")
+                return 0
+            catalogs = {}
+            if args.catalog:
+                from lassie3.catalog_file import CatalogFile
+
+                catalog = CatalogFile(args.catalog)
+                catalogs[catalog.name] = catalog.load(settings)
+            from lassie3.reference import load as load_reference
+
+            for event in load_reference(settings):
+                catalogs.setdefault(event["author"], []).append(event)
+            knobs = MagnitudeSettings(min_probability=args.min_probability, min_snr=args.min_snr,
+                                      min_stations=args.min_stations, highpass=args.highpass)
+            directory, text = run_magnitudes(settings, args.detector, load_scales(args.scale), knobs, catalogs,
+                                             args.min_strength)
+            print(text)
+            print(f"\nMagnitudes: {directory / 'events.csv'}")
         case "compare-ssst":
             from lassie3.ssst_compare import compare
             from lassie3.ssst_compare import render as render_ssst

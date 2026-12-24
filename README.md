@@ -61,6 +61,9 @@ Lassie's own code is not changed.
 | `--station-terms FILE` | adds source-specific station terms (SSST) to the travel times | when events with known locations are available nearby |
 | `--lassie-peaks strongest` | chooses the strongest detections first and drops others only within 8.4 s of them | for days with many events that follow each other closely |
 
+Magnitudes are calculated afterwards, by a command of their own, for a choice of
+magnitude scales: see "Magnitudes" below.
+
 ### Example: one day
 
 Run these commands in the project folder. The environment has to be activated
@@ -86,6 +89,11 @@ lassie3 --day 2024-03-20 --tag my-run \
 # 4. Compare with the reference catalog
 lassie3 --day 2024-03-20 fetch-catalog
 lassie3 --day 2024-03-20 --tag my-run summary
+
+# 5. Magnitudes (optional)
+lassie3 --day 2024-03-20 --tag my-run \
+    --station-terms results/ssst/eger-2024-03-20/terms.json \
+    magnitudes --scale webnet
 ```
 
 Options for the whole run come before `run-lassie`, those for the detection
@@ -182,6 +190,91 @@ for multiple in (40, 50, 60):
 A finished run is searched by the rule it was made with. `lassie_peaks="lassie"`
 or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
 
+### Magnitudes
+
+`magnitudes` is a follow-up step. It reads the detections of a finished run and
+does not change them. Give it the same `--day`, `--tag`, `--station-terms` and
+other options before the command as the run itself. For every event and station
+
+1. PhaseNet picks P and S near the predicted arrivals. A station counts if one
+   of them has a probability of 0.3 or more. The picks place the window;
+   PhaseNet gives times and probabilities, but no amplitudes.
+2. The recordings are restituted to ground motion with the StationXML files,
+   high-pass filtered at 2 Hz and turned into what the scale asks for: velocity,
+   displacement, or the trace of a Wood-Anderson seismograph.
+3. The largest amplitude between P and 3 s after S is taken. It has to be twice
+   the largest noise amplitude in the 5 s before P.
+
+The event magnitude is the median of at least three stations.
+
+**Choosing the scale:** `--scale` takes the name of a scale, several names, or
+your own scale file:
+
+```sh
+# Which scales are there?
+lassie3 magnitudes --list-scales
+
+# One scale
+lassie3 --day 2024-03-20 --tag my-run \
+    --station-terms results/ssst/eger-2024-03-20/terms.json \
+    magnitudes --scale iaspei
+
+# Several scales side by side, the last one from your own file
+lassie3 --day 2024-03-20 --tag my-run \
+    --station-terms results/ssst/eger-2024-03-20/terms.json \
+    magnitudes --scale webnet iaspei my-scale.yaml
+```
+
+A new call replaces the magnitudes of the earlier one for the same run, so name
+all scales you want to keep in one call. These scales come with the program:
+
+| `--scale` | Made for | Amplitude | Distance [km] |
+|---|---|---|---:|
+| `iaspei` (default) | international standard, after Hutton and Boore (1987) | horizontal Wood-Anderson | 10 to 1000 |
+| `uk-short-distance` | the same with a term for short distances, Luckett et al. (2019) | horizontal Wood-Anderson | 0 to 1000 |
+| `new-ollerton` | very small, shallow events recorded nearby, Butcher et al. (2017) | horizontal Wood-Anderson | 0 to 17 |
+| `southwest-germany` | southwest Germany, Stange (2006) | vertical Wood-Anderson | 10 to 1000 |
+| `webnet` | West Bohemia/Vogtland, Horálek et al. (2000), constant calibrated here | velocity, all components | 0 to 100 |
+
+Take the scale of the catalog you want to compare with: near the Czech border
+`webnet` for WBNET, `iaspei` for Collm (tested in the section "Magnitudes" after the test regions).
+Elsewhere, `iaspei` is the standard; `uk-short-distance` also covers stations closer
+than 10 km. Magnitudes of different scales differ by several tenths, so always name
+the scale.
+
+**Your own scale** is a small text file, here `my-scale.yaml` in the project folder:
+
+```yaml
+name: my-scale
+reference: where it comes from
+quantity: wood-anderson      # or velocity, displacement
+wood_anderson: {period: 0.8, damping: 0.7, gain: 2080}
+unit: mm                     # m, mm, um, nm; for velocity m/s, mm/s, um/s, nm/s
+component: horizontal        # mean of both; or horizontal-max, vertical, total
+distance: hypocentral        # or epicentral
+range_km: [10, 200]
+log_distance: 1.11           # ML = log10(A) + log_distance * log10(R)
+per_km: 0.00189              #      + per_km * R
+constant: 0.592              #      + constant
+near_field: {factor: 0, decay_per_km: 0}      # + factor * exp(-decay_per_km * R)
+station_corrections: {SX.ROHR: -0.24}         # added to the magnitude of the station
+```
+
+The gain has to match the constant: IASPEI uses nanometres of ground motion, gain
+1 and -2.09; the same scale in millimetres on a seismograph of gain 2080 has 0.592.
+Use the published pair.
+
+The results are in `results/magnitudes/eger-2024-03-20-my-run-lassie/`:
+`events.csv` (magnitude, error and number of stations per scale), `stations.csv`
+(every amplitude and pick), `scales.yaml` (the scales and settings used),
+`summary.md` and `magnitudes.png`. The figure compares with the fetched catalog and
+with your own, given by `--catalog PATH` in the formats of `ssst-terms`.
+
+- **More small events:** `--min-snr 1.5` or `--min-stations 2`.
+- **Events above about magnitude 3:** use `--highpass 0.5`, because their energy
+  reaches below 2 Hz. Clipped recordings are not recognised.
+- **Qseek runs:** `--detector qseek`; its events with sufficient picks are used.
+
 ### Other days, stations and regions
 
 - **Another day:** change `--day` in every command and the date in the path of
@@ -245,7 +338,8 @@ or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
   install the locked version again.
 
 How these options were tested, and what they gain, is described in "PhaseNet
-inside Lassie" and "Octree refinement".
+inside Lassie", "Octree refinement" and, for the magnitudes, in the section
+"Magnitudes" after the test regions.
 
 ## Outputs
 
@@ -261,6 +355,7 @@ results/
   comparison-<run>-ssst.png   the station-term pair in the six-panel layout (`-ssst-strict.png` above stricter levels)
   comparison-ssst-<run>.png   four-way figure: each detector with and without station terms
   compare-ssst-<run>.json     the four-way numbers
+  magnitudes/<run>-<detector>/ events.csv, stations.csv, scales.yaml, summary.md, magnitudes.png
   archive-sx7/                seven-station variant runs and their figures (see Data)
 ```
 
@@ -1182,6 +1277,61 @@ catalog [doi:10.5281/zenodo.20037987](https://doi.org/10.5281/zenodo.20037987),
 East Eifel catalog
 [doi:10.5281/zenodo.21337033](https://doi.org/10.5281/zenodo.21337033), velocity
 model [zenodo.org/records/14832044](https://zenodo.org/records/14832044).
+
+## Magnitudes
+
+Tested on six days in three source regions with `lassie3 magnitudes` and its
+default settings (see the guide). The table gives own minus catalog magnitude,
+median and scatter, for the events both have:
+
+| Day | Detections | with magnitude, `iaspei` / regional scale | Catalog (common events) | `iaspei` | regional scale |
+|---|---:|---:|---|---:|---:|
+| 2020-12-22 | 172 | 72 / 140 | Collm (31 / 46) | -0.04 ± 0.06 | +0.34 ± 0.11 |
+| | | | WBNET (44 / 49) | -0.28 ± 0.08 | -0.02 ± 0.07 |
+| 2020-12-31 | 293 | 144 / 246 | Collm (56 / 77) | -0.09 ± 0.05 | +0.32 ± 0.07 |
+| | | | WBNET (63 / 63) | -0.33 ± 0.15 | -0.03 ± 0.07 (calibrated) |
+| 2024-03-20 | 148 | 56 / 104 | WBNET (11 / 11) | -0.25 ± 0.09 | -0.01 ± 0.09 (calibrated) |
+| 2024-03-21 | 514 | 201 / 368 | WBNET (62 / 62) | -0.36 ± 0.08 | -0.05 ± 0.08 |
+| 2024-11-02 | 72 | 29 / 50 | Mörsdorf (13 / 13) | -0.20 ± 0.11 | -0.22 ± 0.11 |
+| 2025-09-28 | 24 | 14 / 15 | Mörsdorf (12 / 12) | -0.35 ± 0.30 | -0.37 ± 0.29 |
+
+The regional scale is `webnet` for the first four days and `uk-short-distance` for
+Mörsdorf.
+
+- **`iaspei` reproduces the Collm magnitudes, `webnet` those of WBNET.** The two
+  catalogs themselves differ by about 0.35 for the same events, so always name the
+  scale with a magnitude.
+- **`webnet` has a calibrated constant.** The sources at hand contradict each other
+  about it. It was set to -1.92 from 2020-12-31 and 2024-03-20; the other two days
+  are the independent test.
+- **Mörsdorf:** the small events come out lower than in the catalog, by up to 0.8,
+  the two largest of 2025-09-28 0.2 higher. The recordings support the lower values: the
+  event of 2024-11-02 06:15:54 is 0.5 to 0.9 units smaller than that of 04:54:01
+  at each of six stations, but the catalog gives 0.53 and 0.55. Unfiltered, such
+  events hardly exceed the noise, which has probably raised their catalog values.
+- **Check against Qseek's own magnitudes** (`LocalMagnitude`, switched off in the
+  runs here), same events above ML 0.3 of 2020-12-31, same formulas and nearly the
+  same filters: 198 station magnitudes for `webnet` differ by +0.004 in the median,
+  90 % by less than 0.01 from that. 166 for `southwest-germany` differ by +0.065,
+  mostly because Qseek takes half of peak-to-peak instead of the largest deflection;
+  with its definition 0.006 remain. Single stations differ by up to 0.24.
+- **High-pass:** 2 Hz instead of 1 Hz gives a magnitude to more events (97
+  instead of 72 on 2020-12-31 with `iaspei` and a signal-to-noise ratio of 3) and
+  lowers the magnitudes by 0.02 to 0.04. The largest event tested has ML 2.3.
+- **Stations:** GQ.LNDWU gives magnitudes 0.5 to 0.9 too high. Its StationXML file
+  contradicts itself by a factor of 1.7 (0.24 units), about which the program warns; the
+  rest is unexplained. The median limits the effect, and `station_corrections` can
+  remove it.
+- **A magnitude does not confirm an event.** The smallest events have none, because
+  fewer than three stations stand out from the noise.
+
+Sources: IASPEI (2013),
+[Summary of Magnitude Working Group recommendations](http://download.iaspei.org/commissions/CSOI/Summary_WG_recommendations_20130327.pdf);
+Luckett et al. [doi:10.1093/gji/ggy484](https://doi.org/10.1093/gji/ggy484);
+Butcher et al. [doi:10.1785/0120160225](https://doi.org/10.1785/0120160225);
+Stange [doi:10.1007/s10950-006-9010-6](https://doi.org/10.1007/s10950-006-9010-6),
+coefficients as in Qseek; Horálek et al.
+[doi:10.1023/A:1022198406514](https://doi.org/10.1023/A:1022198406514).
 
 ## Second opinion
 

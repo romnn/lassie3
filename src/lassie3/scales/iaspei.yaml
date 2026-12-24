@@ -1,0 +1,14 @@
+# IASPEI standard for local magnitudes, southern California attenuation.
+# Anchored at 100 km; at a few kilometres it gives too large values, see uk-short-distance.
+name: iaspei
+reference: IASPEI Working Group on Magnitude Measurement (2013), after Hutton and Boore (1987)
+source: http://download.iaspei.org/commissions/CSOI/Summary_WG_recommendations_20130327.pdf
+quantity: wood-anderson
+wood_anderson: {period: 0.8, damping: 0.7, gain: 1}
+unit: nm
+component: horizontal
+distance: hypocentral
+range_km: [10, 1000]
+log_distance: 1.11
+per_km: 0.00189
+constant: -2.09

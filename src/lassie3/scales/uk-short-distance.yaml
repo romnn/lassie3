@@ -1,0 +1,15 @@
+# The IASPEI scale with an additional term for short distances, for small events recorded nearby.
+# Used by the British Geological Survey.
+name: uk-short-distance
+reference: Luckett, Ottemöller, Butcher and Baptie (2019), Geophys. J. Int. 216, 1145-1156
+source: https://doi.org/10.1093/gji/ggy484
+quantity: wood-anderson
+wood_anderson: {period: 0.8, damping: 0.8, gain: 1}
+unit: nm
+component: horizontal
+distance: hypocentral
+range_km: [0, 1000]
+log_distance: 1.11
+per_km: 0.00189
+constant: -2.09
+near_field: {factor: -1.16, decay_per_km: 0.2}

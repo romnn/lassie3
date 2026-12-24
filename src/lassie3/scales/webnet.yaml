@@ -1,0 +1,14 @@
+# West Bohemia/Vogtland: largest ground velocity of the three components together.
+# The distance law is the published one. The sources give different constants, so this one was
+# calibrated: 71 events of 2020-12-31 and 2024-03-20 with WBNET magnitudes 0.0 to 1.5 (ISC) give
+# -1.93 and -1.90, WEBNET's own station CZ.NKC -1.87 and -1.92.
+name: webnet
+reference: Horálek, Fischer, Boušková and Jedlička (2000), Stud. Geophys. Geod. 44, 107-125; constant calibrated
+source: https://doi.org/10.1023/A:1022198406514
+quantity: velocity
+unit: um/s
+component: total
+distance: hypocentral
+range_km: [0, 100]
+log_distance: 2.1
+constant: -1.92

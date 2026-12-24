@@ -1,0 +1,14 @@
+# Very small, shallow mining-induced events; strong attenuation in sediments.
+# The authors recommend it for stations within a few kilometres; it meets the UK scale at 17 km.
+name: new-ollerton
+reference: Butcher, Luckett, Verdon, Kendall, Baptie and Wookey (2017), Bull. Seismol. Soc. Am. 107, 532-541
+source: https://doi.org/10.1785/0120160225
+quantity: wood-anderson
+wood_anderson: {period: 0.8, damping: 0.8, gain: 1}
+unit: nm
+component: horizontal
+distance: hypocentral
+range_km: [0, 17]
+log_distance: 1.17
+per_km: 0.0514
+constant: -3.0

@@ -1,0 +1,13 @@
+# Vertical component; coefficients as implemented in Qseek (south-west-germany).
+name: southwest-germany
+reference: Stange (2006), J. Seismol. 10, 247-257
+source: https://doi.org/10.1007/s10950-006-9010-6
+quantity: wood-anderson
+wood_anderson: {period: 0.8, damping: 0.7, gain: 2080}
+unit: mm
+component: vertical
+distance: hypocentral
+range_km: [10, 1000]
+log_distance: 1.11
+per_km: 0.00095
+constant: 0.69
