@@ -27,6 +27,11 @@ guts_prefix = "lassie3"
 
 #: Zero runs longer than this at a trace's ends are Lassie's gap filling, not data.
 MAX_EDGE_ZEROS = 10
+#: The same inside a trace, in seconds. Quiet stations with no offset do record
+#: a few zeros in a row (up to 0.16 s in this data set).
+MIN_GAP = 0.5
+#: No onset is accepted within this many seconds of a gap inside a time window.
+GAP_MARGIN = 1.0
 
 #: The P and S contributions ask for the same window one after the other; the
 #: last annotation is kept so the network runs once per window.
@@ -112,8 +117,11 @@ def _annotate(trs, pretrained: str, band: tuple[float, float], overlap: int) -> 
         by_station[tr.nslc_id[:3]].append(tr)
 
     stream = obspy.Stream()
-    for station_traces in by_station.values():
+    gaps = defaultdict(list)
+    for nsl, station_traces in by_station.items():
         for tr in _without_filled_edges(station_traces):
+            tr, found = _bridged(tr)
+            gaps[nsl] += found
             stream += to_obspy_trace(_bandpass(tr, band))
 
     result = {nsl: {"P": [], "S": []} for nsl in by_station}
@@ -122,9 +130,12 @@ def _annotate(trs, pretrained: str, band: tuple[float, float], overlap: int) -> 
             phase = out.stats.channel[-1]
             nsl = (out.stats.network, out.stats.station, out.stats.location)
             if phase in "PS":
-                result[nsl][phase].append(
-                    (out.stats.starttime.timestamp, out.stats.delta, np.nan_to_num(np.asarray(out.data, dtype=float)))
-                )
+                start, deltat = out.stats.starttime.timestamp, out.stats.delta
+                values = np.nan_to_num(np.asarray(out.data, dtype=float))
+                times = start + np.arange(values.size) * deltat
+                for tmin, tmax in gaps[nsl]:
+                    values[(times >= tmin - GAP_MARGIN) & (times <= tmax + GAP_MARGIN)] = 0.0
+                result[nsl][phase].append((start, deltat, values))
 
     _last_annotation = (key, result)
     return result
@@ -155,6 +166,25 @@ def _without_filled_edges(traces) -> list:
         except pyrocko_trace.NoData:
             return []
     return cut
+
+
+def _bridged(tr) -> tuple:
+    """Replace gaps inside a trace by straight lines; also return their times.
+
+    The same step as at the edges, but data on both sides are kept.
+    """
+    filled = np.flatnonzero(tr.ydata)
+    before = np.flatnonzero((np.diff(filled) - 1) * tr.deltat > MIN_GAP)
+    if before.size == 0:
+        return tr, []
+    data = tr.ydata.astype(float)
+    gaps = []
+    for first, last in zip(filled[before], filled[before + 1]):
+        data[first:last + 1] = np.linspace(data[first], data[last], last - first + 1)
+        gaps.append((tr.tmin + first * tr.deltat, tr.tmin + last * tr.deltat))
+    out = tr.copy(data=False)
+    out.set_ydata(data)
+    return out, gaps
 
 
 def _bandpass(tr, band: tuple[float, float]):

@@ -122,6 +122,12 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     # the supported entry point rather than running the in-memory model.
     search = Search.from_config(config_path)
 
+    # Qseek trusts Squirrel's index of files it has seen before. If one was
+    # staged anew with other contents, reading it fails and Qseek waits forever.
+    from pyrocko.squirrel import Squirrel
+
+    Squirrel(env=str(settings.squirrel_dir)).add([str(settings.stage_dir)], check=True)
+
     # Qseek's own CLI applies this; its search nests event loops internally.
     nest_asyncio.apply()
     asyncio.run(search.start())

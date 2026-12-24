@@ -977,7 +977,7 @@ not use either.
 
 ## Upstream workarounds
 
-Three upstream problems are worked around in this project rather than patched
+Five upstream problems are worked around in this project rather than patched
 in the dependencies:
 
 1. **OpenMP conflict (crashes Qseek).** Qseek's C extensions link Homebrew's
@@ -999,6 +999,19 @@ in the dependencies:
    rebuild needs `uv sync --reinstall-package pyrocko --no-cache`. `doctor`
    then repoints all twelve pyrocko extensions at PyTorch's `libomp`, the same
    way it handles Qseek's.
+4. **Lassie stops at a data gap in integer waveforms.** It fills gaps with
+   zeros, but joins the pieces of a channel in place as floats, which numpy
+   refuses for integer samples. `prepare` therefore stores channels that come
+   in several pieces as floats, with the same values. The zeros are also a step
+   for a sensor with an offset, which PhaseNet can take for an onset. With
+   `--lassie-cf phasenet`, gaps longer than 0.5 s are bridged by a straight
+   line, and no onset is accepted within 1 s of them. Lassie's own signals
+   still see the zeros. In this data set only CZ.NKC on 2024-03-21 has a gap
+   (2 s); no run of 2024-03-20 is affected.
+5. **Qseek hangs when a waveform file has changed since its last run.** It
+   reads through Squirrel's index without checking it, and an error while
+   loading never reaches the search, which waits forever. `run-qseek` refreshes
+   the index of the staged files first.
 
 Three further pins live in `pyproject.toml` with comments: `setuptools<81` for
 Lassie's build, `matplotlib<3.11` for `pyrocko.gui`, and the Homebrew libomp
