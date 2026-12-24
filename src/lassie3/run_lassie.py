@@ -219,8 +219,8 @@ def stacked_maximum(rundir: Path) -> np.ndarray:
     return np.concatenate(values)
 
 
-def calibrate_threshold(rundir: Path, mad_multiple: float) -> float:
-    """Place the detector threshold `mad_multiple` MADs above the typical level.
+def calibrate_threshold(rundir: Path, mad_multiple: float, minimum: float = 0.0) -> float:
+    """Place the detector threshold `mad_multiple` MADs above the typical level, but not below `minimum`.
 
     Median and MAD are used rather than mean and standard deviation because the
     image function is dominated by a stable noise floor with a long upper tail;
@@ -238,6 +238,9 @@ def calibrate_threshold(rundir: Path, mad_multiple: float) -> float:
         values.max(),
         threshold,
     )
+    if threshold < minimum:
+        logger.info("threshold raised from %.2f to the minimum of %.2f", threshold, minimum)
+        return minimum
     return threshold
 
 
@@ -269,7 +272,7 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     if threshold == "auto":
         logger.info("calibration pass: measuring the image function")
         _search(settings, turd, CALIBRATION_THRESHOLD, save_figures=False, force=True)
-        threshold = calibrate_threshold(turd, settings.lassie_mad_multiple)
+        threshold = calibrate_threshold(turd, settings.lassie_mad_multiple, settings.lassie_threshold_floor)
 
     logger.info("detection pass at threshold %.2f", threshold)
     config = _search(
@@ -303,7 +306,7 @@ def _run_refined(settings: RunSettings, turd: Path) -> Path:
 
     threshold = settings.lassie_detector_threshold
     if threshold == "auto":
-        threshold = calibrate_threshold(turd, settings.lassie_mad_multiple)
+        threshold = calibrate_threshold(turd, settings.lassie_mad_multiple, settings.lassie_threshold_floor)
     median = float(np.median(stacked_maximum(turd)))
     refine(config, turd, recording, settings.lassie_refine, median, float(threshold))
     shutil.rmtree(recording.directory)

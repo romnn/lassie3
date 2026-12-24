@@ -17,6 +17,8 @@ def _settings(args: argparse.Namespace) -> RunSettings:
     settings = RunSettings(day=args.day, hours=args.hours, tag=args.tag)
     if args.results_dir:
         settings = replace(settings, results_dir=args.results_dir.resolve())
+    if args.data_dir:
+        settings = replace(settings, data_dir=args.data_dir.resolve())
     if args.lassie_spacing:
         settings = replace(settings, grid=replace(settings.grid, lassie_spacing=args.lassie_spacing))
     if args.lassie_cf:
@@ -37,6 +39,8 @@ def _settings(args: argparse.Namespace) -> RunSettings:
         settings = replace(settings, lassie_save_figures=True)
     if getattr(args, "lassie_mad_multiple", None) is not None:
         settings = replace(settings, lassie_mad_multiple=args.lassie_mad_multiple)
+    if getattr(args, "lassie_min_threshold", None) is not None:
+        settings = replace(settings, lassie_min_threshold=args.lassie_min_threshold)
     if getattr(args, "qseek_threshold", None) is not None:
         settings = replace(settings, qseek_detection_threshold=args.qseek_threshold)
     if args.station_terms:
@@ -74,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="suffix for a variant run so it does not overwrite the baseline")
     parser.add_argument("--results-dir", type=Path,
                         help="where staged inputs and runs live (default: results/)")
+    parser.add_argument("--data-dir", type=Path,
+                        help="where the waveform archive and StationXML live (default: data_icdp_eger/); "
+                             "use it with a --results-dir of its own")
     parser.add_argument("--lassie-spacing", type=float, metavar="METRES",
                         help="Lassie grid node spacing (default from settings, 2000)")
     parser.add_argument("--lassie-cf", choices=["classic", "phasenet", "combined"],
@@ -104,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
                                  '"auto" to place it above the run\'s own noise floor')
     run_lassie.add_argument("--lassie-mad-multiple", type=float,
                             help="MADs above the median at which \"auto\" sets the threshold")
+    run_lassie.add_argument("--lassie-min-threshold", type=float, metavar="LEVEL",
+                            help='lowest level "auto" may give (default: 3 with PhaseNet alone, so that no '
+                                 "single station can make a detection; otherwise none); 0 switches it off")
     run_lassie.add_argument("--figures", action="store_true",
                             help="save a figure per detection (slow above a few hundred)")
     run_lassie.add_argument("--force", action="store_true", help="overwrite an existing run")

@@ -129,30 +129,41 @@ with open("my-run.csv", "w", newline="") as file:
 in multiples of the noise level (MAD). A higher value gives fewer detections
 and fewer false alarms.
 
-With the settings of the example and nine stations, two days gave these
+With PhaseNet, the threshold also has a **minimum of 3**. One station adds at
+most 2 to the image function, 1 for P and 1 for S, so a detection always needs
+at least two stations. On quiet days a multiple of the noise alone can lie below
+that. `run-lassie --lassie-min-threshold` changes the minimum, and 0 switches it
+off. Lassie's own signals have a different scale and no minimum.
+
+With the settings of the example and nine stations, three days gave these
 detections; the false alarms were counted on the same day with the stations
 shifted in time:
 
-| `--lassie-mad-multiple` | 2024-03-20 | false alarms | 2024-03-21 | false alarms |
-|---:|---:|---:|---:|---:|
-| 30 (default) | 175 | 55 | 514 | 74 |
-| 40 | 119 | 8 | 422 | 6 |
-| 50 | 103 | 0 | 373 | 0 |
-| 60 | 86 | 0 | 313 | 0 |
+| `--lassie-mad-multiple` | 2024-03-20 | false alarms | 2024-03-21 | false alarms | 2020-12-22 | false alarms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 30 (default) | 119 | 8 | 486 | 42 | 172 | 5 |
+| 40 | 119 | 8 | 422 | 6 | 172 | 5 |
+| 50 | 103 | 0 | 373 | 0 | 172 | 5 |
+| 60 | 86 | 0 | 313 | 0 | 172 | 5 |
 
-At every one of these levels, all 13 catalog events of the first day and 62 of
-the 64 of the second are found. With PhaseNet, 40 to 50 is therefore a good
-start. Without `--lassie-peaks strongest` the values are slightly lower, 100
-and 357 detections at 50. Lassie's own signals need a lower multiple; there the
-default of 30 gave 38 detections and 1 false alarm on 2024-03-20.
+At every one of these levels, all 13 catalog events of the first day, 62 of the
+64 of the second and 62 of the 66 of the third are found. With PhaseNet, 40 to 50
+is therefore a good start. Without `--lassie-peaks strongest` the values are
+slightly lower, 100 and 357 detections at 50 on the first two days. Lassie's own
+signals need a lower multiple; there the default of 30 gave 38 detections and 1
+false alarm on 2024-03-20.
+
+The third day belongs to another source, the swarm near Oelsnitz/Triebel, and
+is the reason for the minimum: it was so quiet that 40 MAD corresponds to 1.4,
+less than one station can reach. Without the minimum, the run gives 297
+detections there and 668 on the shifted day. In the example, 40 MAD corresponds
+to 3.0. The minimum was chosen with these three days in view, so check it on
+your own data.
 
 The noise level is measured on the run itself, so **use whole days**. A quiet
-night hour alone has much less noise, the threshold drops with it, and noise
-is reported as events: the first hour of 2024-03-21 with seven stations gives
-58 detections at 40 MAD, of which only 4 would pass the threshold of the whole
-20 March. These values were tested on two days of the same earthquake cluster
-only, so check them on your own data. An absolute threshold can be set with
-`--lassie-threshold` instead; 40 MAD corresponds to 3.0 in the example.
+night hour alone has much less noise, and the threshold drops with it, down to
+the minimum. An absolute threshold can be set with `--lassie-threshold` instead;
+the minimum does not apply to it.
 
 To try other values, a finished run does not have to be repeated. This works
 at or above the value the run was made with. Close to the threshold, a new run
@@ -164,7 +175,7 @@ from lassie3.settings import RunSettings
 
 run = SavedRun(RunSettings(tag="my-run"))
 for multiple in (40, 50, 60):
-    print(multiple, len(run.detect(run.level(multiple))))
+    print(multiple, len(run.detect(max(run.level(multiple), 3.0))))  # 3.0: the minimum
 ```
 
 A finished run is searched by the rule it was made with. `lassie_peaks="lassie"`
@@ -181,11 +192,16 @@ or `lassie_peaks="strongest"` in `RunSettings` applies the other one.
   `lassie3 --blacklist SX.TRIB SX.WERD --day 2024-03-20 prepare`.
 - **Another velocity model:** `--velocity-model FILE` in steps 1 to 3, in
   Pyrocko's `nd` format.
-- **Another region:** put the data into `data_icdp_eger/` as
+- **Other data:** put them into a folder of their own as
   `mseed/NET/STA/NET.STA.YYYY-MM-DD.mseed` and `stationxml/NET.STA.xml`, and
-  change the search volume (`FULL_APERTURE_GRID`), the channels and the
-  velocity model in `src/lassie3/settings.py`. PhaseNet, the refinement and
-  the threshold rule need no change. For `ssst-terms` and `fetch-catalog`,
+  start every command with `lassie3 --data-dir FOLDER --results-dir results/NAME`,
+  so that they do not mix with the 2024 data. The scripts in `scripts/` use the
+  standard folders only.
+- **Another region:** the search volume reaches 25 km from 50.32° N, 12.35° E in
+  each direction. For sources outside it, change the volume
+  (`FULL_APERTURE_GRID`), the channels and the velocity model in
+  `src/lassie3/settings.py`. PhaseNet, the refinement and the threshold rule
+  need no change. For `ssst-terms` and `fetch-catalog`,
   also change the catalog region (`SEARCH_REGION` in
   `src/lassie3/reference.py`) and the catalog author, which is `WBNET` here
   (`training_events` in `src/lassie3/ssst.py`).
@@ -872,6 +888,11 @@ Run the shifted day with the threshold of the real one (`run-lassie
 earthquakes the shifts spread them over many more moments, which raises the
 noise level. A threshold derived from it is too high, so that the octree
 refines too little and false alarms are undercounted.
+
+The shifts also separate the stations of every earthquake. Below a threshold of
+2 each of them can become a false alarm of its own: of the 685 on 2020-12-22 at
+a threshold of 1.4 (without station terms), at least 555 were the recording of a
+clear earthquake at one station.
 
 ## Octree refinement
 

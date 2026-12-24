@@ -95,6 +95,13 @@ FULL_APERTURE_GRID = Grid(
 )
 
 
+#: One station adds at most 1 for P and 1 for S to a PhaseNet image function of
+#: unit weight, whatever the noise. On a quiet day a multiple of the MAD can lie
+#: below that (40 MAD were 1.4 on 2020-12-22), and every pair of picks at a
+#: single station becomes a detection. At 3 at least two stations have to agree.
+PHASENET_MIN_THRESHOLD = 3.0
+
+
 @dataclass(frozen=True)
 class RunSettings:
     """Everything a single baseline run needs."""
@@ -130,6 +137,11 @@ class RunSettings:
     #: dominated by noise, visible as detections scattered evenly across the
     #: whole search grid rather than clustered near the array.
     lassie_mad_multiple: float = 30.0
+
+    #: Lowest level "auto" may give; 0 switches the limit off. None is
+    #: `PHASENET_MIN_THRESHOLD` when PhaseNet alone is stacked and no limit
+    #: otherwise, see `lassie_threshold_floor`.
+    lassie_min_threshold: float | None = None
 
     #: What Lassie stacks: "classic" is its own STA/LTA onset and wave packet,
     #: "phasenet" the PhaseNet probabilities Qseek uses (`lassie_phasenet`),
@@ -181,6 +193,14 @@ class RunSettings:
     #: source-specific station terms to their Cake travel times at every search
     #: node; the baseline runs leave it unset.
     station_terms: Path | None = None
+
+    @property
+    def lassie_threshold_floor(self) -> float:
+        """Lowest level the "auto" threshold may take on this run's image function."""
+        if self.lassie_min_threshold is not None:
+            return self.lassie_min_threshold
+        # The classic functions have no such natural scale.
+        return PHASENET_MIN_THRESHOLD * self.lassie_phasenet_weight if self.lassie_cf == "phasenet" else 0.0
 
     @property
     def tmin(self) -> dt.datetime:
