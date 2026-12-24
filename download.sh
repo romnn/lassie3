@@ -25,7 +25,9 @@ STATIONS=(
 mkdir -p "$ROOT/stationxml" "$ROOT/mseed" "$ROOT/logs"
 end_day=$(date -j -v+${DAYS}d -f %Y-%m-%d "$START" +%Y-%m-%d)
 
-# Fetches one URL to a file; keeps only HTTP 200 bodies.
+# Fetches one URL to a file; keeps only complete HTTP 200 bodies.
+# The status is 200 as soon as the headers arrive, so a transfer that breaks off
+# later shows only in curl's exit code.
 fetch() {
   local url=$1 out=$2 code
   [[ -s $out ]] && { echo "skip $out"; return; }
@@ -33,11 +35,10 @@ fetch() {
   if [[ $url == "$GEOFON/dataselect/"* && ${#AUTH[@]} -gt 0 ]]; then
     url=${url/\/query\?/\/queryauth?}; opts=("${AUTH[@]}")
   fi
-  code=$(curl -sS --retry 5 --retry-delay 10 ${opts[@]+"${opts[@]}"} -o "$out.part" -w '%{http_code}' "$url")
-  if [[ $code == 200 ]]; then
+  if code=$(curl -sS --retry 5 --retry-delay 10 ${opts[@]+"${opts[@]}"} -o "$out.part" -w '%{http_code}' "$url") && [[ $code == 200 ]]; then
     mv "$out.part" "$out"; echo "ok   $code $(du -h "$out" | cut -f1) $out"
   else
-    echo "fail $code $out: $(head -c 200 "$out.part" | tr '\n' ' ')"; rm -f "$out.part"
+    echo "fail $code $out: $(head -c 200 "$out.part" | LC_ALL=C tr -c '[:print:]' ' ')"; rm -f "$out.part"
   fi
 }
 
