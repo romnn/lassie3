@@ -12,8 +12,6 @@ import logging
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
-from pyrocko import orthodrome as od
 
 from lassie3 import ssst
 from lassie3.compare import (
@@ -26,7 +24,7 @@ from lassie3.compare import (
     thresholds_used,
 )
 from lassie3.prepare import input_differences
-from lassie3.reference import accuracy, load as load_reference, nearest, recall
+from lassie3.reference import accuracy, load as load_reference, match, recall
 from lassie3.review import recall_vs_tolerance
 from lassie3.settings import RunSettings
 
@@ -81,8 +79,8 @@ def _metrics(events: list[Event], reference: list[dict]) -> dict:
     metrics = {"n": len(events), "n_supported": len(supported)}
     if events and reference:
         metrics["recall"] = recall_vs_tolerance(events, reference)
-        metrics["recall_5km_gate"] = recall(events, reference, MATCH_TOLERANCE, max_distance_km=5.0)["recovered"]
-        metrics.update(accuracy(events, reference, MATCH_TOLERANCE))
+        metrics["recall_5km_gate"] = recall(match(events, reference, MATCH_TOLERANCE, max_distance_km=5.0))["recovered"]
+        metrics.update(accuracy(match(events, reference, MATCH_TOLERANCE)))
     return metrics
 
 
@@ -132,7 +130,7 @@ def _figure(settings: RunSettings, found: dict, reference: list[dict], report: d
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from lassie3.plot import STYLE, _plot_zoom, _size_scale
+    from lassie3.plot import STYLE, _plot_accuracy, _plot_zoom, _size_scale
 
     spacing = lassie_grid_spacing(settings)
     sizes = {name: _size_scale(events) for name, events in found.items()}
@@ -149,7 +147,7 @@ def _figure(settings: RunSettings, found: dict, reference: list[dict], report: d
             what = "full 0–20 km depth" if depth_section else "map"
             axis.set_title(f"{STYLE[name]['label']} — source zone ±4 km, {what}, exact positions", fontsize=9.5)
 
-    _plot_agreement(fig.add_subplot(grid[2, 0:2]), found, reference)
+    _plot_accuracy(fig.add_subplot(grid[2, 0:2]), {name: found[name] for name in ORDER}, reference)
     _plot_recall(fig.add_subplot(grid[2, 2]), found, reference)
     _plot_table(fig.add_subplot(grid[2, 3]), report)
 
@@ -168,59 +166,6 @@ def _figure(settings: RunSettings, found: dict, reference: list[dict], report: d
     return out
 
 
-def _plot_agreement(axis, found, reference) -> None:
-    from lassie3.plot import STYLE
-
-    if not reference:
-        axis.text(0.5, 0.5, "no reference events this day", ha="center", va="center", transform=axis.transAxes)
-        axis.set_axis_off()
-        return
-
-    metrics = [
-        ("origin time [s]", "origin_time_median_s", lambda m, r: abs((m.time - r["time"]).total_seconds())),
-        ("epicentre [km]", "epicentre_median_km",
-         lambda m, r: od.distance_accurate50m(r["lat"], r["lon"], m.lat, m.lon) / 1e3),
-        ("depth [km]", "depth_median_km", lambda m, r: abs(m.depth - r["depth"]) / 1e3),
-    ]
-    positions = np.arange(len(metrics))
-    width = 0.2
-    rng = np.random.default_rng(0)
-    for k, name in enumerate(ORDER):
-        offset = (k - 1.5) * width
-        events = found[name]
-        if not events:
-            for index in range(len(metrics)):
-                axis.text(index + offset, 0.02, "N/A", ha="center", va="bottom",
-                          transform=axis.get_xaxis_transform(), fontsize=8, color=STYLE[name]["color"])
-            axis.bar([], [], color=STYLE[name]["color"], label=f"{STYLE[name]['label']} — no run")
-            continue
-        scores = accuracy(events, reference, MATCH_TOLERANCE)
-        got = recall(events, reference, MATCH_TOLERANCE)
-        medians = [scores.get(key, 0.0) for _, key, _ in metrics]
-        bars = axis.bar(positions + offset, medians, width, color=STYLE[name]["color"], alpha=0.55,
-                        label=f"{STYLE[name]['label']} — {got['recovered']}/{got['reference_events']} "
-                              f"within ±{MATCH_TOLERANCE:g} s (bar = median, dots = events)")
-        for bar, value in zip(bars, medians):
-            axis.text(bar.get_x() + bar.get_width() / 2, value, f"{value:g}", ha="center", va="bottom", fontsize=8)
-        for index, (_, _, error_of) in enumerate(metrics):
-            errors = [error_of(match, event) for event in reference
-                      if (match := nearest(events, event, MATCH_TOLERANCE)) is not None]
-            jitter = rng.uniform(-width / 4, width / 4, size=len(errors))
-            axis.scatter(index + offset + jitter, errors, s=12, color=STYLE[name]["color"],
-                         edgecolors="black", linewidths=0.3, zorder=5)
-
-    depths = np.array([e["depth"] for e in reference]) / 1e3
-    null = float(np.median(np.abs(depths - np.median(depths))))
-    axis.hlines(null, 2 - 0.45, 2 + 0.45, colors="black", linestyles="--", linewidth=1,
-                label=f"constant-depth guess ({np.median(depths):.1f} km) scores {null:.2f} km")
-    axis.set_xticks(list(positions))
-    axis.set_xticklabels([label for label, _, _ in metrics])
-    axis.set_ylabel("|detection − reference|")
-    axis.set_title("Agreement with the ISC/WBNET reference (matched within ±5 s)", fontsize=10)
-    axis.legend(fontsize=7)
-    axis.grid(alpha=0.3, axis="y")
-
-
 def _plot_recall(axis, found, reference) -> None:
     from lassie3.plot import STYLE
 
@@ -228,8 +173,8 @@ def _plot_recall(axis, found, reference) -> None:
         events = found[name]
         if not events or not reference:
             continue
-        counts = [recall(events, reference, tolerance)["recovered"] for tolerance in TOLERANCES]
-        gated = recall(events, reference, MATCH_TOLERANCE, max_distance_km=5.0)["recovered"]
+        counts = [recall(match(events, reference, tolerance))["recovered"] for tolerance in TOLERANCES]
+        gated = recall(match(events, reference, MATCH_TOLERANCE, max_distance_km=5.0))["recovered"]
         axis.plot(TOLERANCES, counts, marker=STYLE[name]["marker"], color=STYLE[name]["color"],
                   label=f"{STYLE[name]['label']} ({gated} also within 5 km at ±5 s)")
     if reference:

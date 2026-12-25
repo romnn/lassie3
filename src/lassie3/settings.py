@@ -80,6 +80,13 @@ class Grid:
             self.depth_bounds[1] - self.depth_bounds[0],
         )
 
+    def contains(self, north: float, east: float, depth: float) -> bool:
+        return (
+            self.north_bounds[0] <= north <= self.north_bounds[1]
+            and self.east_bounds[0] <= east <= self.east_bounds[1]
+            and self.depth_bounds[0] <= depth <= self.depth_bounds[1]
+        )
+
 
 #: Centred so that the SX network footprint and the Novy Kostel focal zone
 #: (~10 km south, at the very edge of the array) both fall well inside.
