@@ -154,10 +154,13 @@ def main(argv: list[str] | None = None) -> int:
 
             print(f"Lassie run directory: {run(settings, force=args.force)}")
         case "run-qseek":
+            # Loading the modules below maps their OpenMP runtime, after which
+            # repointing the files no longer helps this process.
             from lassie3.doctor import unify_openmp
-            from lassie3.run_qseek import run
 
             unify_openmp()
+
+            from lassie3.run_qseek import run
 
             print(f"Qseek run directory: {run(settings, force=args.force)}")
         case "plot":
@@ -185,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
             rows = sweep(settings, args.mad, run=not args.no_run)
             print(render_sweep(rows, len(load_reference(settings))))
         case "ssst-terms":
+            # PhaseNet picks here too, so the repair comes first as in `run-qseek`.
+            from lassie3.doctor import unify_openmp
+
+            unify_openmp()
+
             from lassie3.ssst import StationTerms, TermsSettings, derive
             from lassie3.ssst import render as render_terms
 
