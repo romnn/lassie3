@@ -336,7 +336,7 @@ def _plot_map(axis, catalogs, sizes, stations, settings, reference, spacing) -> 
     axis.scatter([s.lon for s in stations], [s.lat for s in stations], marker="v", s=90,
                  c="#333333", zorder=5, label=f"stations ({len(stations)})")
     for station in stations:
-        axis.annotate(station.codes[1], (station.lon, station.lat), fontsize=7,
+        axis.annotate(station.station, (station.lon, station.lat), fontsize=7,
                       xytext=(4, 4), textcoords="offset points")
 
     for name, events in catalogs.items():

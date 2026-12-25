@@ -109,6 +109,8 @@ tasks:
   sweep:
     desc: Re-run Lassie at 20/40/60 MAD (tagged runs) and tabulate against Qseek post-filters
     deps:
+      - task: prepare
+        vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
       - task: catalog
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
     cmds:

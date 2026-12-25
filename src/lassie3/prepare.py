@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+import tempfile
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from pyrocko import io as pyrocko_io
@@ -13,6 +15,20 @@ from pyrocko.io import stationxml
 from lassie3.settings import WEST_BOHEMIA_ND, RunSettings
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def replacing(settings: RunSettings, path: Path) -> Iterator[Path]:
+    """Gives a new file to write, which then takes the place of `path` in one step.
+
+    A detector may be reading the staged files while another task stages the day
+    again, and must see each of them whole.
+    """
+    # The new file is out of the directories that the detectors index.
+    with tempfile.TemporaryDirectory(dir=settings.stations_file.parent) as directory:
+        new = Path(directory) / path.name
+        yield new
+        new.replace(path)
 
 
 def stage_waveforms(settings: RunSettings, blacklist: Collection[str] = ()) -> list[Path]:
@@ -34,11 +50,6 @@ def stage_waveforms(settings: RunSettings, blacklist: Collection[str] = ()) -> l
     stage.mkdir(parents=True, exist_ok=True)
     settings.squirrel_dir.mkdir(parents=True, exist_ok=True)
 
-    # Clear stale output so a re-run after changing day or channels cannot mix
-    # them with the previous selection.
-    for old in stage.glob("*.mseed"):
-        old.unlink()
-
     sources = sorted(settings.data_dir.glob(f"mseed/*/*/*.{settings.day_str}.mseed"))
     if not sources:
         raise FileNotFoundError(
@@ -58,8 +69,13 @@ def stage_waveforms(settings: RunSettings, blacklist: Collection[str] = ()) -> l
             logger.warning("%s has none of %s, skipping", src.name, settings.channels)
             continue
         out = stage / src.name
-        pyrocko_io.save(traces, str(out))
+        with replacing(settings, out) as new:
+            pyrocko_io.save(traces, str(new))
         staged.append(out)
+
+    # A station or channel of an earlier selection must not mix with this one.
+    for path in set(stage.glob("*.mseed")) - set(staged):
+        path.unlink()
 
     logger.info("staged %d waveform files for %s", len(staged), settings.day_str)
     return staged
@@ -117,7 +133,8 @@ def write_stations(settings: RunSettings) -> Path:
 
     out = settings.stations_file
     out.parent.mkdir(parents=True, exist_ok=True)
-    pyrocko_model.dump_stations(stations, str(out))
+    with replacing(settings, out) as new:
+        pyrocko_model.dump_stations(stations, str(new))
     logger.info("wrote %d stations to %s", len(stations), out)
     return out
 
@@ -131,7 +148,8 @@ def write_velocity_model(settings: RunSettings) -> Path:
         return out
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(WEST_BOHEMIA_ND)
+    with replacing(settings, out) as new:
+        new.write_text(WEST_BOHEMIA_ND)
     logger.info("wrote velocity model to %s", out)
     return out
 
@@ -177,7 +195,7 @@ def input_differences(manifests: Collection[dict]) -> list[str]:
     """The settings and files in which runs differ, apart from their station terms."""
     inputs = [
         {name: value for name, value in {**manifest, **manifest["sha1"]}.items()
-         if name not in ("captured", "sha1", "station_terms", manifest["station_terms"])}
+         if name not in ("captured", "sha1", "station_terms", manifest.get("station_terms"))}
         for manifest in manifests
     ]
     names = sorted(set().union(*inputs))

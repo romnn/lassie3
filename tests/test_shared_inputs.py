@@ -68,6 +68,32 @@ def test_a_blacklisted_station_is_out_of_both_runs(settings):
     assert lassie_stations(settings) == qseek_stations(settings) == ["AAA", "BBB"]
 
 
+def test_staging_again_replaces_whole_files(settings, monkeypatch):
+    prepare(settings)
+    before = {path: path.read_bytes() for path in settings.stage_dir.iterdir()}
+
+    # A detector that starts while the day is staged again finds every file of the day.
+    seen = []
+    save = io.save
+    monkeypatch.setattr(io, "save", lambda *args: (seen.append(set(settings.stage_dir.iterdir())), save(*args)))
+    prepare(settings)
+
+    assert len(seen) == 3
+    assert all(files == set(before) for files in seen)
+    assert {path: path.read_bytes() for path in settings.stage_dir.iterdir()} == before
+
+
+def test_a_qseek_run_is_kept_when_the_day_is_not_staged(settings):
+    detections = settings.run_dir("qseek") / settings.run_name / "csv" / "detections.csv"
+    detections.parent.mkdir(parents=True)
+    detections.write_text("previous run")
+
+    with pytest.raises(ValueError, match="stations-2024-03-20.yaml|does not point to a file"):
+        run_qseek.run(settings, force=True)
+
+    assert detections.exists()
+
+
 def test_a_figure_shows_the_stations_of_its_run(settings):
     prepare(settings, blacklist=["XX.DDD"])
     rundir = settings.run_dir("lassie") / f"{settings.run_name}.turd"
@@ -79,7 +105,7 @@ def test_a_figure_shows_the_stations_of_its_run(settings):
     # Staging the day again changes what the next run reads, not what this one read.
     prepare(settings)
 
-    assert [receiver.codes[1] for receiver in run_stations(settings)] == ["AAA", "BBB"]
+    assert [station.station for station in run_stations(settings)] == ["AAA", "BBB"]
 
 
 def test_station_terms_are_measured_again(settings):
@@ -129,5 +155,5 @@ def test_corrected_runs_with_different_terms_are_not_compared(settings):
     lassie_manifest = settings.run_dir("lassie") / f"{corrected.run_name}.turd" / "inputs.json"
     lassie_manifest.write_text(json.dumps(input_manifest(replace(corrected, station_terms=True))))
 
-    with pytest.raises(ValueError, match="station terms of the corrected runs"):
+    with pytest.raises(ValueError, match="the corrected runs the same ones"):
         ssst_compare.check_inputs(settings)

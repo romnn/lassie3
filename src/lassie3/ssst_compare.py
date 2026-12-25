@@ -68,11 +68,12 @@ def check_inputs(settings: RunSettings) -> None:
             manifests[name + suffix] = json.loads((rundir / "inputs.json").read_text())
 
     differences = input_differences(manifests.values())
-    terms = [manifests[f"{name}+{SSST_TAG}"] for name in ("lassie", "qseek")]
-    if len({manifest["sha1"].get(manifest["station_terms"]) for manifest in terms}) > 1:
-        differences.append("station terms of the corrected runs")
     if differences:
         raise ValueError("the four runs differ in more than their station terms: " + ", ".join(differences))
+
+    terms = {name: manifest["sha1"].get(manifest.get("station_terms")) for name, manifest in manifests.items()}
+    if terms["lassie"] or terms["qseek"] or terms["lassie+ssst"] != terms["qseek+ssst"]:
+        raise ValueError("the baseline runs must have no station terms, and the corrected runs the same ones")
 
 
 def _metrics(events: list[Event], reference: list[dict]) -> dict:
