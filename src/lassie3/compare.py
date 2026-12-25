@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from pyrocko.model import Station, load_stations
+
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -223,6 +225,24 @@ def lassie_grid_spacing(settings: RunSettings) -> float:
             if line.strip().startswith("dx:"):
                 return float(line.split(":")[1])
     return settings.grid.lassie_spacing
+
+
+def run_stations(settings: RunSettings) -> list[Station]:
+    """The stations of the runs on disk, from what Lassie or else Qseek persisted.
+
+    The staged station list may have changed since the runs, so a figure of
+    older ones must not read it.
+    """
+    from lassie.config import read_config
+
+    # Registers the shifter that the config of a run with station terms names.
+    import lassie3.lassie_ssst  # noqa: F401
+
+    config = _lassie_rundir(settings) / "config.yaml"
+    if config.exists():
+        return [Station(*r.codes, lat=r.lat, lon=r.lon) for r in read_config(str(config)).receivers]
+    exported = _qseek_rundir(settings) / "pyrocko_stations.yaml"
+    return load_stations(str(exported)) if exported.exists() else []
 
 
 def match(

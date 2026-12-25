@@ -323,11 +323,6 @@ def setup_consistency(settings: RunSettings) -> dict:
         ]
         report["lassie"] = {
             "bandpass_hz": sorted(set(bands)),
-            "stations_file": next(
-                (line.split(":", 1)[1].strip().strip("'") for line in text.splitlines()
-                 if line.startswith("stations_path:")),
-                None,
-            ),
             "earthmodel_ids": [
                 line.split(":")[1].strip().strip("'")
                 for line in text.splitlines()
@@ -347,7 +342,6 @@ def setup_consistency(settings: RunSettings) -> dict:
         report["qseek"] = {
             "bandpass_hz": bandpass,
             "velocity_model_is_shared_file": tracer["earthmodel"]["filename"] == str(model_file),
-            "n_station_xmls": len(config["stations"]["station_xmls"]),
             "channel_selector": config["data_provider"]["channel_selector"],
         }
 

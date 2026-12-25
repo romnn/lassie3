@@ -200,15 +200,6 @@ def bicube(distance: np.ndarray, cutoff: float) -> np.ndarray:
     return np.maximum(1.0 - (distance / cutoff) ** 3, 0.0) ** 3
 
 
-def terms_dir(settings: RunSettings) -> Path:
-    """Where the terms for the run's day live; independent of the run tag."""
-    return settings.results_dir / "ssst" / f"eger-{settings.day_str}"
-
-
-def terms_path(settings: RunSettings) -> Path:
-    return terms_dir(settings) / "terms.json"
-
-
 def training_days(settings: RunSettings) -> list[dt.date]:
     """Every day with waveform data except the evaluation day.
 
@@ -270,7 +261,6 @@ def measure_picks(
     settings: RunSettings,
     terms_settings: TermsSettings,
     events: list[dict],
-    limit: int | None = None,
 ) -> list[Pick]:
     """Pick P and S of every reference event with PhaseNet and take residuals.
 
@@ -292,8 +282,6 @@ def measure_picks(
 
     picks: list[Pick] = []
     events = sorted(events, key=lambda e: e["time"])
-    if limit:
-        events = events[:limit]
     by_day: dict[dt.date, list[dict]] = {}
     for event in events:
         by_day.setdefault(event["time"].date(), []).append(event)
@@ -502,16 +490,11 @@ def derive(
     settings: RunSettings,
     terms_settings: TermsSettings | None = None,
     days: list[dt.date] | None = None,
-    limit: int | None = None,
-    force: bool = False,
 ) -> Path:
     """Run the measurement pass and write `terms.json`, `picks.csv` and a figure."""
     terms_settings = terms_settings or TermsSettings()
-    out_dir = terms_dir(settings)
-    out = terms_path(settings)
-    if out.exists() and not force:
-        logger.info("station terms exist at %s (use --force to redo)", out)
-        return out
+    out = settings.terms_file
+    out_dir = out.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
     days = days or training_days(settings)
@@ -524,7 +507,7 @@ def derive(
     if not events:
         raise RuntimeError("no reference events on the training days")
 
-    picks = measure_picks(settings, terms_settings, events, limit=limit)
+    picks = measure_picks(settings, terms_settings, events)
     picks = demean_and_reject(picks, terms_settings)
     write_picks(picks, out_dir / "picks.csv")
 

@@ -9,7 +9,6 @@ import os
 import shutil
 from pathlib import Path
 
-from lassie3.prepare import station_xml_files
 from lassie3.settings import RunSettings
 
 # Qseek fixes the set of accepted `station_corrections` classes when
@@ -45,10 +44,7 @@ def build_search(settings: RunSettings):
 
     return Search(
         project_dir=settings.run_dir(APPROACH),
-        stations=StationInventory(
-            station_xmls=station_xml_files(settings),
-            blacklist=list(settings.stations_blacklist),
-        ),
+        stations=StationInventory(pyrocko_station_yamls=[settings.stations_file]),
         data_provider=PyrockoSquirrel(
             environment=settings.squirrel_dir,
             waveform_dirs=[settings.stage_dir],
@@ -85,8 +81,8 @@ def build_search(settings: RunSettings):
         ],
         detection_threshold=settings.qseek_detection_threshold,
         station_corrections=(
-            SSSTCorrections(terms_path=settings.station_terms.resolve())
-            if settings.station_terms is not None
+            SSSTCorrections(terms_path=settings.terms_file.resolve())
+            if settings.station_terms
             else None
         ),
     )
@@ -107,13 +103,15 @@ def run(settings: RunSettings, force: bool = False) -> Path:
     run_dir = settings.run_dir(APPROACH)
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    # Built before the old run is cleared, because it fails when the day is not staged.
+    search = build_search(settings)
+
     # Clear the rundir here rather than through `force_rundir`: Qseek's
     # no-backup branch calls `Path.move`, which pathlib does not provide.
     rundir = run_dir / settings.run_name
     if rundir.exists() and force:
         shutil.rmtree(rundir)
 
-    search = build_search(settings)
     config_path = run_dir / f"{settings.run_name}.json"
     config_path.write_text(search.model_dump_json(by_alias=False, indent=2))
     logger.info("wrote Qseek config to %s", config_path)

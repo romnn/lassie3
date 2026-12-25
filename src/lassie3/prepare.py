@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import tempfile
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from pyrocko import io as pyrocko_io
@@ -14,7 +17,21 @@ from lassie3.settings import WEST_BOHEMIA_ND, RunSettings
 logger = logging.getLogger(__name__)
 
 
-def stage_waveforms(settings: RunSettings) -> list[Path]:
+@contextmanager
+def replacing(settings: RunSettings, path: Path) -> Iterator[Path]:
+    """Gives a new file to write, which then takes the place of `path` in one step.
+
+    A detector may be reading the staged files while another task stages the day
+    again, and must see each of them whole.
+    """
+    # The new file is out of the directories that the detectors index.
+    with tempfile.TemporaryDirectory(dir=settings.stations_file.parent) as directory:
+        new = Path(directory) / path.name
+        yield new
+        new.replace(path)
+
+
+def stage_waveforms(settings: RunSettings, blacklist: Collection[str] = ()) -> list[Path]:
     """Extract the selected day and channels into a flat per-day directory.
 
     This rewrites the data rather than symlinking it because both detectors
@@ -25,15 +42,13 @@ def stage_waveforms(settings: RunSettings) -> list[Path]:
 
     Staging also keeps each run off the full 2.2 GB, 14-day archive, which both
     tools would otherwise index in full.
+
+    A station named in `blacklist` ("NET.STA") is not staged, which keeps it out
+    of the station list and with that out of both runs.
     """
     stage = settings.stage_dir
     stage.mkdir(parents=True, exist_ok=True)
     settings.squirrel_dir.mkdir(parents=True, exist_ok=True)
-
-    # Clear stale output so a re-run after changing day or channels cannot mix
-    # them with the previous selection.
-    for old in stage.glob("*.mseed"):
-        old.unlink()
 
     sources = sorted(settings.data_dir.glob(f"mseed/*/*/*.{settings.day_str}.mseed"))
     if not sources:
@@ -43,6 +58,8 @@ def stage_waveforms(settings: RunSettings) -> list[Path]:
 
     staged = []
     for src in sources:
+        if src.name.removesuffix(f".{settings.day_str}.mseed") in blacklist:
+            continue
         traces = [
             trace
             for trace in pyrocko_io.load(str(src))
@@ -52,8 +69,13 @@ def stage_waveforms(settings: RunSettings) -> list[Path]:
             logger.warning("%s has none of %s, skipping", src.name, settings.channels)
             continue
         out = stage / src.name
-        pyrocko_io.save(traces, str(out))
+        with replacing(settings, out) as new:
+            pyrocko_io.save(traces, str(new))
         staged.append(out)
+
+    # A station or channel of an earlier selection must not mix with this one.
+    for path in set(stage.glob("*.mseed")) - set(staged):
+        path.unlink()
 
     logger.info("staged %d waveform files for %s", len(staged), settings.day_str)
     return staged
@@ -77,11 +99,9 @@ def staged_station_codes(settings: RunSettings) -> set[tuple[str, str]]:
 def write_stations(settings: RunSettings) -> Path:
     """Convert the StationXML inventory to a Pyrocko stations file.
 
-    Lassie v1 reads Pyrocko stations; Qseek reads the StationXML directly. Both
-    are filtered to the same set, so the two runs see an identical network.
+    Both detectors read this file, so the two runs see an identical network.
     """
     available = staged_station_codes(settings)
-    blacklist = set(settings.stations_blacklist)
 
     # `get_pyrocko_stations` yields one entry per channel-epoch group, so a
     # station recording BH?, HH? and LH? appears three times. Keep only the
@@ -94,7 +114,7 @@ def write_stations(settings: RunSettings) -> Path:
             settings.tmax.timestamp(),
         )):
             key = (station.network, station.station)
-            if key not in available or f"{key[0]}.{key[1]}" in blacklist:
+            if key not in available:
                 continue
             channels = [
                 channel
@@ -113,20 +133,10 @@ def write_stations(settings: RunSettings) -> Path:
 
     out = settings.stations_file
     out.parent.mkdir(parents=True, exist_ok=True)
-    pyrocko_model.dump_stations(stations, str(out))
+    with replacing(settings, out) as new:
+        pyrocko_model.dump_stations(stations, str(new))
     logger.info("wrote %d stations to %s", len(stations), out)
     return out
-
-
-def station_xml_files(settings: RunSettings) -> list[Path]:
-    """StationXML files for the stations that have data, for Qseek's inventory."""
-    available = staged_station_codes(settings)
-    blacklist = set(settings.stations_blacklist)
-    return [
-        path
-        for path in sorted(settings.data_dir.glob("stationxml/*.xml"))
-        if tuple(path.stem.split(".", 1)) in available and path.stem not in blacklist
-    ]
 
 
 def write_velocity_model(settings: RunSettings) -> Path:
@@ -138,7 +148,8 @@ def write_velocity_model(settings: RunSettings) -> Path:
         return out
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(WEST_BOHEMIA_ND)
+    with replacing(settings, out) as new:
+        new.write_text(WEST_BOHEMIA_ND)
     logger.info("wrote velocity model to %s", out)
     return out
 
@@ -154,9 +165,8 @@ def input_manifest(settings: RunSettings) -> dict:
     import hashlib
 
     files = sorted(settings.stage_dir.glob("*.mseed")) + [settings.stations_file, settings.velocity_model_file]
-    files += station_xml_files(settings)
-    if settings.station_terms is not None:
-        files.append(settings.station_terms)
+    if settings.station_terms:
+        files.append(settings.terms_file)
 
     def key(path: Path) -> str:
         try:
@@ -176,14 +186,24 @@ def input_manifest(settings: RunSettings) -> dict:
             "north_bounds": list(settings.grid.north_bounds),
             "depth_bounds": list(settings.grid.depth_bounds),
         },
-        "blacklist": list(settings.stations_blacklist),
-        "station_terms": key(settings.station_terms) if settings.station_terms else None,
+        "station_terms": key(settings.terms_file) if settings.station_terms else None,
         "sha1": {key(path): hashlib.sha1(path.read_bytes()).hexdigest() for path in files},
     }
 
 
-def prepare(settings: RunSettings) -> None:
+def input_differences(manifests: Collection[dict]) -> list[str]:
+    """The settings and files in which runs differ, apart from their station terms."""
+    inputs = [
+        {name: value for name, value in {**manifest, **manifest["sha1"]}.items()
+         if name not in ("captured", "sha1", "station_terms", manifest.get("station_terms"))}
+        for manifest in manifests
+    ]
+    names = sorted(set().union(*inputs))
+    return [name for name in names if any(run.get(name) != inputs[0].get(name) for run in inputs)]
+
+
+def prepare(settings: RunSettings, blacklist: Collection[str] = ()) -> None:
     """Run every preparation step in dependency order."""
-    stage_waveforms(settings)
+    stage_waveforms(settings, blacklist)
     write_stations(settings)
     write_velocity_model(settings)

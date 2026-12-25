@@ -19,8 +19,6 @@ def _settings(args: argparse.Namespace) -> RunSettings:
         settings = replace(settings, grid=replace(settings.grid, lassie_spacing=args.lassie_spacing))
     if args.velocity_model:
         settings = replace(settings, velocity_model=args.velocity_model)
-    if args.blacklist:
-        settings = replace(settings, stations_blacklist=tuple(args.blacklist))
     if getattr(args, "lassie_threshold", None) is not None:
         settings = replace(settings, lassie_detector_threshold=args.lassie_threshold)
     if getattr(args, "figures", False):
@@ -29,9 +27,7 @@ def _settings(args: argparse.Namespace) -> RunSettings:
         settings = replace(settings, lassie_mad_multiple=args.lassie_mad_multiple)
     if getattr(args, "qseek_threshold", None) is not None:
         settings = replace(settings, qseek_detection_threshold=args.qseek_threshold)
-    if args.station_terms:
-        settings = replace(settings, station_terms=args.station_terms)
-    return settings
+    return replace(settings, station_terms=args.station_terms)
 
 
 def _day(value: str) -> dt.date:
@@ -58,19 +54,19 @@ def main(argv: list[str] | None = None) -> int:
                         help="length of the processed window from 00:00 UTC (default: 24)")
     parser.add_argument("--velocity-model", type=Path,
                         help="1D model in Pyrocko nd format, shared by both detectors")
-    parser.add_argument("--blacklist", nargs="*", default=None, metavar="NET.STA",
-                        help="stations to exclude from both runs")
     parser.add_argument("--tag", default="",
                         help="suffix for a variant run so it does not overwrite the baseline")
     parser.add_argument("--lassie-spacing", type=float, metavar="METRES",
                         help="Lassie grid node spacing (default from settings, 2000)")
-    parser.add_argument("--station-terms", type=Path, metavar="TERMS_JSON",
-                        help="terms.json from `ssst-terms`; both detectors then add the "
-                             "source-specific station terms to their travel times")
+    parser.add_argument("--station-terms", action="store_true",
+                        help="add the source-specific station terms that `ssst-terms` measured "
+                             "for DAY to both detectors' travel times")
     parser.add_argument("-v", "--verbose", action="store_true")
 
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("prepare", help="stage waveforms, stations and velocity model")
+    prepare_cmd = sub.add_parser("prepare", help="stage waveforms, stations and velocity model")
+    prepare_cmd.add_argument("--blacklist", nargs="+", default=[], metavar="NET.STA",
+                             help="stations to leave out, and with that to exclude from both runs")
     sub.add_parser("doctor", help="repair the Qseek/PyTorch OpenMP conflict")
     sub.add_parser("fetch-catalog", help="download the EMSC/BGR reference catalog")
 
@@ -121,9 +117,6 @@ def main(argv: list[str] | None = None) -> int:
                            help="minimum PhaseNet probability for a pick (default 0.3)")
     terms_cmd.add_argument("--train-days", type=_day, nargs="*", default=None, metavar="YYYY-MM-DD",
                            help="days to learn from (default: every day with data except DAY)")
-    terms_cmd.add_argument("--limit", type=int,
-                           help="use only the first N reference events, for a quick check")
-    terms_cmd.add_argument("--force", action="store_true", help="re-derive even if terms.json exists")
     sub.add_parser("compare-ssst", help="four-way table and figure: each detector with and "
                                         "without station terms")
 
@@ -139,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         case "prepare":
             from lassie3.prepare import prepare
 
-            prepare(settings)
+            prepare(settings, args.blacklist)
         case "doctor":
             from lassie3.doctor import doctor
 
@@ -202,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
                 outlier_level=args.outlier_level,
                 min_probability=args.min_probability,
             )
-            path = derive(settings, terms_settings, days=args.train_days, limit=args.limit, force=args.force)
+            path = derive(settings, terms_settings, days=args.train_days)
             print(render_terms(StationTerms.load(path)))
             held_out = path.parent / "held-out.json"
             if held_out.exists():

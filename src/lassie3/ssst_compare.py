@@ -16,7 +16,16 @@ import numpy as np
 from pyrocko import orthodrome as od
 
 from lassie3 import ssst
-from lassie3.compare import Event, lassie_grid_spacing, read_lassie, read_qseek, thresholds_used
+from lassie3.compare import (
+    Event,
+    _lassie_rundir,
+    _qseek_rundir,
+    lassie_grid_spacing,
+    read_lassie,
+    read_qseek,
+    thresholds_used,
+)
+from lassie3.prepare import input_differences
 from lassie3.reference import accuracy, load as load_reference, nearest, recall
 from lassie3.review import recall_vs_tolerance
 from lassie3.settings import RunSettings
@@ -37,15 +46,34 @@ def variant_settings(settings: RunSettings) -> dict[str, RunSettings]:
 
 
 def catalogs(settings: RunSettings) -> dict[str, list[Event]]:
-    """The four catalogs; a missing run is an empty list, never a fallback."""
-    runs = variant_settings(settings)
+    """The four catalogs."""
     result = {}
-    for variant, run in runs.items():
+    for variant, run in variant_settings(settings).items():
         suffix = f"+{variant}" if variant else ""
         result[f"lassie{suffix}"] = read_lassie(run)
-        qseek_dir = run.run_dir("qseek") / run.run_name
-        result[f"qseek{suffix}"] = read_qseek(run) if qseek_dir.exists() else []
+        result[f"qseek{suffix}"] = read_qseek(run)
     return result
+
+
+def check_inputs(settings: RunSettings) -> None:
+    """Refuse runs that differ in more than their station terms.
+
+    Reads the manifest each run wrote when it ran, so a run that is missing
+    fails here too.
+    """
+    manifests = {}
+    for variant, run in variant_settings(settings).items():
+        suffix = f"+{variant}" if variant else ""
+        for name, rundir in (("lassie", _lassie_rundir(run)), ("qseek", run.run_dir("qseek") / run.run_name)):
+            manifests[name + suffix] = json.loads((rundir / "inputs.json").read_text())
+
+    differences = input_differences(manifests.values())
+    if differences:
+        raise ValueError("the four runs differ in more than their station terms: " + ", ".join(differences))
+
+    terms = {name: manifest["sha1"].get(manifest.get("station_terms")) for name, manifest in manifests.items()}
+    if terms["lassie"] or terms["qseek"] or terms["lassie+ssst"] != terms["qseek+ssst"]:
+        raise ValueError("the baseline runs must have no station terms, and the corrected runs the same ones")
 
 
 def _metrics(events: list[Event], reference: list[dict]) -> dict:
@@ -60,6 +88,7 @@ def _metrics(events: list[Event], reference: list[dict]) -> dict:
 
 def compare(settings: RunSettings) -> dict:
     """Score the four catalogs, draw the figure and write the JSON report."""
+    check_inputs(settings)
     runs = variant_settings(settings)
     base = runs[""]
     reference = load_reference(base)
@@ -76,18 +105,19 @@ def compare(settings: RunSettings) -> dict:
         "catalogs": {name: _metrics(found[name], reference) for name in ORDER},
     }
 
-    terms_file = ssst.terms_path(base)
-    if terms_file.exists():
-        terms = ssst.StationTerms.load(terms_file)
-        report["station_terms"] = {
-            "path": str(terms_file),
-            "n_reference_events": terms.meta.get("n_reference_events"),
-            "n_events_with_terms": terms.meta.get("n_events_with_terms"),
-            "training_days": terms.meta.get("training_days"),
-            "radius_m": terms.settings.radius,
-            "prior_weight": terms.settings.prior_weight,
-            "static": terms.static,
-        }
+    # The copy the Qseek run kept, because the terms may have been measured
+    # again since.
+    terms_file = _qseek_rundir(runs[SSST_TAG]) / "station-terms.json"
+    terms = ssst.StationTerms.load(terms_file)
+    report["station_terms"] = {
+        "path": str(terms_file),
+        "n_reference_events": terms.meta.get("n_reference_events"),
+        "n_events_with_terms": terms.meta.get("n_events_with_terms"),
+        "training_days": terms.meta.get("training_days"),
+        "radius_m": terms.settings.radius,
+        "prior_weight": terms.settings.prior_weight,
+        "static": terms.static,
+    }
 
     report["figure"] = str(_figure(base, found, reference, report))
     out = base.results_dir / f"compare-ssst-{base.run_name}.json"
@@ -248,10 +278,10 @@ def _plot_table(axis, report: dict) -> None:
     table.auto_set_font_size(False)
     table.set_fontsize(7.5)
     table.scale(1.0, 1.25)
-    terms = report.get("station_terms")
+    terms = report["station_terms"]
     note = (f"terms: {terms['n_events_with_terms']} of {terms['n_reference_events']} WBNET events on "
             f"{len(terms['training_days'])} other days, radius {terms['radius_m'] / 1e3:g} km, "
-            f"prior weight {terms['prior_weight']:g}" if terms else "no station terms found")
+            f"prior weight {terms['prior_weight']:g}")
     axis.set_title("Summary (errors on matched events; bias = detection − reference)\n" + note, fontsize=8.5)
 
 

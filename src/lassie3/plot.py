@@ -16,6 +16,7 @@ from lassie3.compare import (
     lassie_grid_spacing,
     read_lassie,
     read_qseek,
+    run_stations,
     thresholds_used,
 )
 from lassie3.reference import accuracy, load as load_reference, nearest, recall
@@ -78,7 +79,6 @@ def plot(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from pyrocko import model as pyrocko_model
 
     catalogs = {"lassie": read_lassie(settings), "qseek": read_qseek(settings)}
     shown = {}
@@ -89,7 +89,7 @@ def plot(
             else catalogs[name]
         )
 
-    stations = pyrocko_model.load_stations(str(settings.stations_file))
+    stations = run_stations(settings)
     reference = load_reference(settings)
     spacing = lassie_grid_spacing(settings)
     # Sizes are calibrated on the full catalogs, not the shown subset, so a

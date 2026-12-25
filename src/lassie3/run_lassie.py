@@ -134,7 +134,7 @@ def _shifter(settings: RunSettings, phase: str, earthmodel_id: str):
     is handed; see `lassie3.lassie_ssst`.
     """
     timing = gf_meta.Timing(f"{{stored:{phase.lower()}}}")
-    if settings.station_terms is None:
+    if not settings.station_terms:
         return lassie_shifter.CakePhaseShifter(timing=timing, earthmodel_id=earthmodel_id)
 
     from lassie3.lassie_ssst import CorrectedCakePhaseShifter
@@ -142,7 +142,7 @@ def _shifter(settings: RunSettings, phase: str, earthmodel_id: str):
     return CorrectedCakePhaseShifter(
         timing=timing,
         earthmodel_id=earthmodel_id,
-        terms_path=str(settings.station_terms.resolve()),
+        terms_path=str(settings.terms_file.resolve()),
         phase=phase,
     )
 

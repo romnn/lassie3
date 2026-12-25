@@ -7,7 +7,7 @@ resulting catalogs come from the detectors, not from the setup.
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -152,16 +152,14 @@ class RunSettings:
     lassie_save_figures: bool = False
 
     velocity_model: Path | None = None
-    stations_blacklist: tuple[str, ...] = field(default_factory=tuple)
 
     #: Suffix for variant runs (a finer Lassie grid, a threshold sweep) so they
     #: land next to the baseline instead of overwriting it.
     tag: str = ""
 
-    #: `terms.json` from `lassie3 ssst-terms`. When set, both detectors add the
-    #: source-specific station terms to their Cake travel times at every search
-    #: node; the baseline runs leave it unset.
-    station_terms: Path | None = None
+    #: Whether both detectors add the day's source-specific station terms, from
+    #: `lassie3 ssst-terms`, to their Cake travel times at every search node.
+    station_terms: bool = False
 
     @property
     def tmin(self) -> dt.datetime:
@@ -194,11 +192,17 @@ class RunSettings:
 
     @property
     def stations_file(self) -> Path:
-        return self.results_dir / "_stage" / "stations.yaml"
+        """The day's station list, the only one either detector reads."""
+        return self.results_dir / "_stage" / f"stations-{self.day_str}.yaml"
 
     @property
     def velocity_model_file(self) -> Path:
         return self.velocity_model or (self.results_dir / "_stage" / "velocity.nd")
+
+    @property
+    def terms_file(self) -> Path:
+        """The station terms measured for `day`, independent of the run tag."""
+        return self.results_dir / "ssst" / f"eger-{self.day_str}" / "terms.json"
 
     @property
     def run_name(self) -> str:
