@@ -19,7 +19,7 @@ from lassie3.compare import (
     run_stations,
     thresholds_used,
 )
-from lassie3.reference import accuracy, load as load_reference, nearest, recall
+from lassie3.reference import accuracy, load as load_reference, match, recall
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -425,16 +425,15 @@ def _plot_zoom(axis, catalogs, sizes, settings, reference, spacing, depth_sectio
                                   textcoords="offset points", zorder=7)
 
     off_panel = []
-    for index, event in enumerate(reference, start=1):
-        for name, events in catalogs.items():
-            match = nearest(events, event, tolerance=MATCH_TOLERANCE)
-            if match is None:
+    for name, events in catalogs.items():
+        for index, (event, detection) in enumerate(match(events, reference, MATCH_TOLERANCE), start=1):
+            if detection is None:
                 continue
-            axis.plot([event["lon"], match.lon], [y_ref(event), y_of(match)],
+            axis.plot([event["lon"], detection.lon], [y_ref(event), y_of(detection)],
                       color=STYLE[name]["color"], linewidth=0.9, alpha=0.8, zorder=4)
-            if not in_view(match):
-                distance = od.distance_accurate50m(event["lat"], event["lon"], match.lat, match.lon) / 1e3
-                off_panel.append(f"{name} #{index}: {distance:.1f} km away, {match.depth / 1e3:.0f} km deep")
+            if not in_view(detection):
+                distance = od.distance_accurate50m(event["lat"], event["lon"], detection.lat, detection.lon) / 1e3
+                off_panel.append(f"{name} #{index}: {distance:.1f} km away, {detection.depth / 1e3:.0f} km deep")
 
     _draw_reference(axis, reference, lambda e: e["lon"], y_ref, number=True)
 
@@ -485,12 +484,12 @@ def _plot_time_series(axis, catalogs, sizes, settings) -> None:
 
 
 def _plot_accuracy(axis, catalogs, reference) -> None:
-    """Compare both detectors against the independent reference catalog.
+    """Compare each catalog against the independent reference catalog.
 
     Bars are medians; the dots are the individual events, because a median
     hides a bimodal error — Lassie's depth error, for instance, is either
     about +2 km or about -10 km and its median describes neither. A catalog
-    with no run is drawn as N/A rather than as zero error.
+    that recovered nothing is drawn as N/A rather than as zero error.
     """
     if not reference:
         axis.text(0.5, 0.5, "no reference events for this day\nnothing to validate against",
@@ -505,20 +504,22 @@ def _plot_accuracy(axis, catalogs, reference) -> None:
         ("depth\n[km]", "depth_median_km", lambda m, r: abs(m.depth - r["depth"]) / 1e3),
     ]
     positions = np.arange(len(metrics))
-    width = 0.38
+    width = 0.8 / len(catalogs)
     rng = np.random.default_rng(0)
 
-    for offset, name in ((-width / 2, "lassie"), (width / 2, "qseek")):
-        events = catalogs[name]
-        if not events:
+    for column, (name, events) in enumerate(catalogs.items()):
+        offset = (column - (len(catalogs) - 1) / 2) * width
+        pairs = match(events, reference, MATCH_TOLERANCE)
+        found = recall(pairs)
+        if not found["recovered"]:
             for index in range(len(metrics)):
                 axis.text(index + offset, 0.02, "N/A", ha="center", va="bottom",
                           transform=axis.get_xaxis_transform(), fontsize=8, color=STYLE[name]["color"])
-            axis.bar([], [], color=STYLE[name]["color"], label=f"{STYLE[name]['label']} — no run available")
+            result = f"recovered 0/{len(reference)} within ±{MATCH_TOLERANCE:g} s" if events else "no run available"
+            axis.bar([], [], color=STYLE[name]["color"], label=f"{STYLE[name]['label']} — {result}")
             continue
-        scores = accuracy(events, reference, MATCH_TOLERANCE)
-        found = recall(events, reference, MATCH_TOLERANCE)
-        medians = [scores.get(key, 0.0) for _, key, _ in metrics]
+        scores = accuracy(pairs)
+        medians = [scores[key] for _, key, _ in metrics]
         bars = axis.bar(positions + offset, medians, width, color=STYLE[name]["color"], alpha=0.55,
                         label=f"{STYLE[name]['label']} — recovered "
                               f"{found['recovered']}/{found['reference_events']} within ±{MATCH_TOLERANCE:g} s "
@@ -527,8 +528,7 @@ def _plot_accuracy(axis, catalogs, reference) -> None:
             axis.text(bar.get_x() + bar.get_width() / 2, value, f"{value:g}",
                       ha="center", va="bottom", fontsize=9)
         for index, (_, _, error_of) in enumerate(metrics):
-            errors = [error_of(match, event) for event in reference
-                      if (match := nearest(events, event, MATCH_TOLERANCE)) is not None]
+            errors = [error_of(detection, event) for event, detection in pairs if detection is not None]
             jitter = rng.uniform(-width / 4, width / 4, size=len(errors))
             axis.scatter(index + offset + jitter, errors, s=14, color=STYLE[name]["color"],
                          edgecolors="black", linewidths=0.3, zorder=5)
@@ -540,6 +540,8 @@ def _plot_accuracy(axis, catalogs, reference) -> None:
     axis.hlines(null, 2 - 0.45, 2 + 0.45, colors="black", linestyles="--", linewidth=1,
                 label=f"constant-depth guess ({np.median(depths):.1f} km) scores {null:.2f} km")
 
+    # Text does not widen an axis, so the N/A labels alone would stand outside it.
+    axis.set_xlim(-0.5, len(metrics) - 0.5)
     axis.set_xticks(list(positions))
     axis.set_xticklabels([label for label, _, _ in metrics])
     axis.set_ylabel("|detection − reference| (agreement with the catalog, not absolute accuracy)")

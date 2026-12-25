@@ -111,8 +111,10 @@ between the two catalogs, and validation against an independent reference.
 ## Validation
 
 Detection counts alone say nothing — they follow from where each threshold was
-placed. `task catalog` fetches an independent catalog from **ISC**, and
-`task summary` scores both detectors against it.
+placed. `task catalog` fetches an independent catalog from **ISC**, once
+per day, and `task summary` scores both detectors against its events inside the
+search volume. The ISC revises its bulletin, so a copy already in
+`results/_stage/` is kept; delete it to fetch a new one.
 
 ISC is used specifically because it redistributes **WBNET**, the dense local
 network over this swarm zone, which reports down to about ML 0.0. This matters:
@@ -173,8 +175,9 @@ writes `results/review-<run>.json`. Findings for 2024-03-20:
   pick-supported) events; the real pattern recovers 13. Every Qseek match
   carries 12–14 picks and a semblance of 1.10–1.58, near the top of its
   catalog (worst rank 27 of 1105).
-- **"13/13" is temporal association.** The matcher takes the nearest
-  detection in time within ±5 s, with no spatial condition. With a 5 km
+- **"13/13" is temporal association.** The matcher pairs events
+  and detections by time alone, the closest first and each detection once,
+  within ±5 s and with no spatial condition. With a 5 km
   epicentral gate Lassie recovers 12/13 (the 06:24:55 match is 14.7 km away
   at 18 km depth), Qseek 13/13.
 - **Lassie's depth median hides a bimodal failure.** Per event, its depth error

@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     prepare_cmd.add_argument("--blacklist", nargs="+", default=[], metavar="NET.STA",
                              help="stations to leave out, and with that to exclude from both runs")
     sub.add_parser("doctor", help="repair the Qseek/PyTorch OpenMP conflict")
-    sub.add_parser("fetch-catalog", help="download the EMSC/BGR reference catalog")
+    sub.add_parser("fetch-catalog", help="download the ISC reference catalog, unless it is there already")
 
     run_lassie = sub.add_parser("run-lassie", help="run the Lassie v1 search")
     run_lassie.add_argument("--lassie-threshold", type=_threshold("auto"),
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         case "fetch-catalog":
             from lassie3.reference import fetch, load
 
-            fetch(settings, force=True)
+            fetch(settings)
             print(f"{len(load(settings))} reference events for {settings.day_str}")
         case "run-lassie":
             from lassie3.run_lassie import run

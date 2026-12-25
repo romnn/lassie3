@@ -13,7 +13,7 @@ import logging
 from dataclasses import replace
 
 from lassie3.compare import read_lassie, read_qseek
-from lassie3.reference import load as load_reference, recall
+from lassie3.reference import load as load_reference, match, recall
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,8 @@ def sweep(settings: RunSettings, mad_multiples: list[float], run: bool = True) -
             "level": f"semblance ≥ {level:g}",
             "detections": len(kept),
             "supported": sum(e.is_well_constrained() for e in kept),
-            "recall_5s": recall(kept, reference, 5.0)["recovered"],
-            "recall_1s": recall(kept, reference, 1.0)["recovered"],
+            "recall_5s": recall(match(kept, reference, 5.0))["recovered"],
+            "recall_1s": recall(match(kept, reference, 1.0))["recovered"],
         })
     return rows
 
@@ -77,8 +77,8 @@ def _row(tag: str, k: float, threshold: float | None, events, reference) -> dict
         "level": f"{k:g} MAD" + (f" = {threshold:.1f}" if threshold is not None else ""),
         "detections": len(events),
         "supported": sum(e.is_well_constrained() for e in events),
-        "recall_5s": recall(events, reference, 5.0)["recovered"],
-        "recall_1s": recall(events, reference, 1.0)["recovered"],
+        "recall_5s": recall(match(events, reference, 5.0))["recovered"],
+        "recall_1s": recall(match(events, reference, 1.0))["recovered"],
     }
 
 

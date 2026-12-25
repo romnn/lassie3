@@ -18,7 +18,7 @@ import numpy as np
 from pyrocko import orthodrome as od
 
 from lassie3.compare import lassie_grid_spacing, read_lassie, read_qseek, thresholds_used
-from lassie3.reference import accuracy, load as load_reference, nearest, recall
+from lassie3.reference import accuracy, load as load_reference, match, recall
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,9 @@ def chance_matches(detections, reference, settings: RunSettings) -> dict:
     The circular-shift null is the stronger test: the whole reference pattern
     is slid around the day by a random offset (keeping its own clustering)
     and recovery is recounted. If the true recall is not clearly above the
-    largest value any shift produces, temporal association is not shown.
+    largest value any shift produces, temporal association is not shown. The
+    null lets one detection recover several shifted events, unlike the real
+    matching, so it errs on the side of chance.
     """
     if not detections:
         return {"n_detections": 0}
@@ -76,7 +78,7 @@ def chance_matches(detections, reference, settings: RunSettings) -> dict:
         "n_detections": len(detections),
         "fraction_of_window_covered": round(coverage, 4),
         "expected_chance_recoveries": round(coverage * len(reference), 2),
-        "actual_recoveries": recall(detections, reference, TOLERANCE)["recovered"],
+        "actual_recoveries": recall(match(detections, reference, TOLERANCE))["recovered"],
         "circular_shift_null": {
             "shifts": len(shifted_hits),
             "max_recoveries": int(shifted_hits.max()),
@@ -87,7 +89,7 @@ def chance_matches(detections, reference, settings: RunSettings) -> dict:
 
 
 def per_event_table(catalogs: dict, reference: list[dict]) -> list[dict]:
-    """One row per reference event with each detector's nearest detection.
+    """One row per reference event with the detection of each detector that recovers it.
 
     Medians hide a single wild miss and a lucky noise hit alike; the rows make
     both visible. `n_picks` is reported so a Qseek match can be checked for
@@ -95,29 +97,30 @@ def per_event_table(catalogs: dict, reference: list[dict]) -> list[dict]:
     happened to fall inside the tolerance.
     """
     rows = []
-    for number, event in enumerate(reference, start=1):
+    matches = {name: match(detections, reference, TOLERANCE) for name, detections in catalogs.items()}
+    for index, event in enumerate(reference):
         row = {
-            "n": number,
+            "n": index + 1,
             "time": event["time"].strftime("%H:%M:%S.%f")[:-3],
             "author": event["author"],
             "ML": event["magnitude"],
             "depth_km": round(event["depth"] / 1e3, 1),
         }
-        for name, detections in catalogs.items():
-            match = nearest(detections, event, TOLERANCE)
-            if match is None:
+        for name, pairs in matches.items():
+            _, detection = pairs[index]
+            if detection is None:
                 row[name] = None
                 continue
             row[name] = {
-                "dt_s": round((match.time - event["time"]).total_seconds(), 2),
+                "dt_s": round((detection.time - event["time"]).total_seconds(), 2),
                 "epi_km": round(
-                    od.distance_accurate50m(event["lat"], event["lon"], match.lat, match.lon)
+                    od.distance_accurate50m(event["lat"], event["lon"], detection.lat, detection.lon)
                     / 1e3,
                     2,
                 ),
-                "ddepth_km": round((match.depth - event["depth"]) / 1e3, 2),
-                "strength": round(match.strength, 3),
-                "n_picks": match.n_picks,
+                "ddepth_km": round((detection.depth - event["depth"]) / 1e3, 2),
+                "strength": round(detection.strength, 3),
+                "n_picks": detection.n_picks,
             }
         rows.append(row)
     return rows
@@ -172,18 +175,20 @@ def strength_separation(detections, reference: list[dict]) -> dict:
         return {}
 
     matched = {
-        id(match)
-        for event in reference
-        if (match := nearest(detections, event, TOLERANCE)) is not None
+        id(detection)
+        for _, detection in match(detections, reference, TOLERANCE)
+        if detection is not None
     }
     ranked = sorted(detections, key=lambda e: e.strength, reverse=True)
     ranks = [index + 1 for index, event in enumerate(ranked) if id(event) in matched]
+    if not ranks:
+        return {}
     top = len(reference)
     return {
         "n_detections": len(detections),
         "matched_unique_detections": len(ranks),
-        "median_rank": int(np.median(ranks)) if ranks else None,
-        "worst_rank": max(ranks) if ranks else None,
+        "median_rank": int(np.median(ranks)),
+        "worst_rank": max(ranks),
         f"true_events_in_top_{top}": sum(1 for rank in ranks if rank <= top),
     }
 
@@ -273,7 +278,7 @@ def recall_vs_tolerance(detections, reference: list[dict]) -> dict:
     if not detections or not reference:
         return {}
     return {
-        f"{tolerance:g}s": recall(detections, reference, tolerance)["recovered"]
+        f"{tolerance:g}s": recall(match(detections, reference, tolerance))["recovered"]
         for tolerance in (0.5, 1.0, 2.0, 3.0, 5.0)
     }
 
@@ -398,14 +403,15 @@ def review(settings: RunSettings) -> dict:
         "reference_composition": reference_composition(reference),
         "constant_depth_null": constant_depth_null(None, reference),
         "recall_with_5km_gate": {
-            name: recall(events, reference, TOLERANCE, max_distance_km=5.0)
+            name: recall(match(events, reference, TOLERANCE, max_distance_km=5.0))
             for name, events in catalogs.items()
         },
         # The two PRU solutions have no magnitude and a coarser origin; the
         # bias against the WBNET locations alone is the cleaner statement.
         "bias_vs_wbnet_only": {
             name: {k: v for k, v in accuracy(
-                events, [e for e in reference if e["author"] == "WBNET"], TOLERANCE
+                [(event, detection) for event, detection in match(events, reference, TOLERANCE)
+                 if event["author"] == "WBNET"]
             ).items() if k.startswith("bias_") or k == "matched"}
             for name, events in catalogs.items()
         },
@@ -415,7 +421,7 @@ def review(settings: RunSettings) -> dict:
             for name, events in catalogs.items()
         },
         "recall_without_possible_duplicates": {
-            name: recall(events, deduplicated, TOLERANCE)
+            name: recall(match(events, deduplicated, TOLERANCE))
             for name, events in catalogs.items()
         },
         "possible_reference_duplicates": duplicates,
@@ -447,6 +453,8 @@ def review(settings: RunSettings) -> dict:
 def render(report: dict) -> str:
     """Compact plain-text rendering of the review for the terminal."""
     lines = [f"Adversarial review — {report['run']} — {report['reference_events']} reference events", ""]
+    if not report["reference_events"]:
+        return lines[0] + "\nThe catalog has none in this window, so there is nothing to score the detections against."
 
     comp = ", ".join(
         f"{n} {author}" + (f" (ML {c['ML_range'][0]}–{c['ML_range'][1]})" if c["ML_range"] else " (no ML)")

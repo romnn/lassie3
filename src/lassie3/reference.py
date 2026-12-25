@@ -21,29 +21,41 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from lassie3.settings import RunSettings
+import numpy as np
+from pyrocko import orthodrome as od
+
+from lassie3.settings import Grid, RunSettings
 
 logger = logging.getLogger(__name__)
 
 ISC_EVENT_SERVICE = "http://www.isc.ac.uk/fdsnws/event/1/query"
 
-#: Region covering the SX array and the Vogtland/NW-Bohemia source zones.
-SEARCH_REGION = {
-    "minlatitude": 50.0,
-    "maxlatitude": 50.6,
-    "minlongitude": 12.0,
-    "maxlongitude": 12.8,
-}
+
+def search_region(grid: Grid) -> dict[str, float]:
+    """The query's bounds: the box of latitude and longitude around the search volume."""
+    lats, lons = od.ne_to_latlon(
+        grid.lat, grid.lon, np.array([*grid.north_bounds] * 2), np.repeat(grid.east_bounds, 2)
+    )
+    return {
+        "minlatitude": float(lats.min()),
+        "maxlatitude": float(lats.max()),
+        "minlongitude": float(lons.min()),
+        "maxlongitude": float(lons.max()),
+    }
 
 
 def catalog_path(settings: RunSettings) -> Path:
     return settings.results_dir / "_stage" / f"reference-{settings.day_str}.txt"
 
 
-def fetch(settings: RunSettings, force: bool = False) -> Path:
-    """Download the reference catalog for the run's day, caching it locally."""
+def fetch(settings: RunSettings) -> Path:
+    """Download the reference catalog for the run's day, unless it is there already.
+
+    The ISC keeps revising its bulletin, so a new copy could change the scores of
+    runs that did not change.
+    """
     out = catalog_path(settings)
-    if out.exists() and not force:
+    if out.exists():
         return out
 
     # ISC rejects percent-encoded colons in timestamps, so pass whole days.
@@ -51,36 +63,54 @@ def fetch(settings: RunSettings, force: bool = False) -> Path:
         "starttime": settings.tmin.strftime("%Y-%m-%d"),
         "endtime": (settings.tmax + dt.timedelta(days=1)).strftime("%Y-%m-%d"),
         "format": "text",
-        **SEARCH_REGION,
+        **search_region(settings.grid),
     })
     with urllib.request.urlopen(f"{ISC_EVENT_SERVICE}?{query}", timeout=90) as response:
-        # An FDSN event service answers 204 with no body when nothing matches,
-        # which is a valid empty catalog rather than a failure.
-        body = response.read().decode() if response.status == 200 else ""
+        body = response.read().decode()
+        # An FDSN event service answers 204 with no body when nothing matches.
+        nothing_matches = response.status == 204
 
+    # Read first, because a file that is no catalog would be kept from then on.
+    if not nothing_matches and not _read(body):
+        raise ValueError(f"the ISC answered without a catalog: {body[:200]!r}")
+    events = parse(body, settings)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body)
-    logger.info("reference catalog: %d events -> %s", len(load(settings)), out)
+    logger.info("reference catalog: %d events -> %s", len(events), out)
     return out
 
 
 def load(settings: RunSettings) -> list[dict]:
-    """Parse the cached catalog into time/lat/lon/depth/magnitude records."""
+    """The cached catalog's events, or none when it was not fetched."""
     path = catalog_path(settings)
-    if not path.exists():
-        return []
+    return parse(path.read_text(), settings) if path.exists() else []
 
+
+def parse(text: str, settings: RunSettings) -> list[dict]:
+    """The catalog's events inside the run window and the search volume.
+
+    Whole days are requested, so the window trims them. Neither detector can find
+    an event outside the volume, so one there is not a miss.
+    """
+    grid = settings.grid
+    return [
+        event
+        for event in _read(text)
+        if settings.tmin <= event["time"] < settings.tmax
+        and grid.contains(*od.latlon_to_ne(grid.lat, grid.lon, event["lat"], event["lon"]), event["depth"])
+    ]
+
+
+def _read(text: str) -> list[dict]:
+    """Every event of an FDSN text catalog, in order of time."""
     events = []
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         if line.startswith("#") or not line.strip():
             continue
         fields = line.split("|")
         time = dt.datetime.fromisoformat(fields[1].replace("Z", "+00:00"))
         if time.tzinfo is None:
             time = time.replace(tzinfo=dt.timezone.utc)
-        # Whole days are requested, so trim to the run window.
-        if not settings.tmin <= time < settings.tmax:
-            continue
         events.append({
             "time": time,
             "author": fields[5],
@@ -93,84 +123,89 @@ def load(settings: RunSettings) -> list[dict]:
     return sorted(events, key=lambda e: e["time"])
 
 
-def nearest(detections, event: dict, tolerance: float = 5.0, max_distance_km: float | None = None):
-    """The detection closest in origin time to `event`, or None beyond `tolerance`.
+def pair(first: list[dt.datetime], second: list[dt.datetime], tolerance: float, allowed=None) -> list[int | None]:
+    """For each time in `first`, the index of its partner in `second`, or None.
 
-    `max_distance_km` adds an epicentral gate: a detection 15 km away that
-    happens to fall inside the time tolerance is an association, not a
-    location, and the gate lets recall be reported both ways.
+    Partners lie within `tolerance` seconds of each other. The closest two are
+    paired first, and each time is used at most once. `allowed(i, j)` can rule
+    out a pair.
     """
-    from pyrocko import orthodrome as od
-
-    if max_distance_km is not None:
-        detections = [
-            d for d in detections
-            if od.distance_accurate50m(event["lat"], event["lon"], d.lat, d.lon) / 1e3
-            <= max_distance_km
-        ]
-    candidate = min(
-        detections,
-        key=lambda d: abs((d.time - event["time"]).total_seconds()),
-        default=None,
+    candidates = sorted(
+        (delta, i, j)
+        for i, one in enumerate(first)
+        for j, other in enumerate(second)
+        if (delta := abs((other - one).total_seconds())) <= tolerance and (allowed is None or allowed(i, j))
     )
-    if candidate is None:
-        return None
-    if abs((candidate.time - event["time"]).total_seconds()) > tolerance:
-        return None
-    return candidate
+    partners: list[int | None] = [None] * len(first)
+    used = set()
+    for _, i, j in candidates:
+        if partners[i] is None and j not in used:
+            partners[i] = j
+            used.add(j)
+    return partners
 
 
-def recall(detections, reference: list[dict], tolerance: float = 5.0,
-           max_distance_km: float | None = None) -> dict:
-    """How many reference events a detector recovered, matching on origin time.
+def match(detections, reference: list[dict], tolerance: float = 5.0,
+          max_distance_km: float | None = None) -> list[tuple]:
+    """Each reference event with the detection that recovers it, or None.
 
     Time alone is the key: a detection displaced by kilometres is still a
     recovery of the same earthquake, whereas one displaced by seconds is not.
     The tolerance is wide enough to absorb both the reference catalog's own
     origin-time error and the difference between the two velocity models.
-    """
-    if not reference:
-        return {"reference_events": 0, "recovered": 0, "recall": None}
 
-    recovered = sum(
-        nearest(detections, event, tolerance, max_distance_km) is not None
-        for event in reference
+    `max_distance_km` adds an epicentral gate: a detection 15 km away that
+    happens to fall inside the time tolerance is an association, not a
+    location, and the gate lets recall be reported both ways.
+    """
+    def near(i: int, j: int) -> bool:
+        event, detection = reference[i], detections[j]
+        distance = od.distance_accurate50m(event["lat"], event["lon"], detection.lat, detection.lon)
+        return distance / 1e3 <= max_distance_km
+
+    partners = pair(
+        [event["time"] for event in reference],
+        [detection.time for detection in detections],
+        tolerance,
+        near if max_distance_km is not None else None,
     )
+    return [(event, None if j is None else detections[j]) for event, j in zip(reference, partners)]
+
+
+def recall(pairs: list[tuple]) -> dict:
+    """How many reference events a detector recovered, from `match`."""
+    recovered = sum(detection is not None for _, detection in pairs)
     return {
-        "reference_events": len(reference),
+        "reference_events": len(pairs),
         "recovered": recovered,
-        "recall": round(recovered / len(reference), 3),
+        "recall": round(recovered / len(pairs), 3) if pairs else None,
     }
 
 
-def accuracy(detections, reference: list[dict], tolerance: float = 5.0) -> dict:
+def accuracy(pairs: list[tuple]) -> dict:
     """Median origin-time, epicentre and depth error against the reference.
 
     This is the comparison that means something. Detection counts depend on
     where each threshold was placed, but the error against thirteen
     independently located earthquakes is a property of the detector.
     """
-    import numpy as np
-    from pyrocko import orthodrome as od
-
     errors, offsets = [], []
-    for event in reference:
-        match = nearest(detections, event, tolerance)
-        if match is None:
+    for event, detection in pairs:
+        if detection is None:
             continue
-        north, east = od.latlon_to_ne(event["lat"], event["lon"], match.lat, match.lon)
+        north, east = od.latlon_to_ne(event["lat"], event["lon"], detection.lat, detection.lon)
         errors.append((
-            abs((match.time - event["time"]).total_seconds()),
+            abs((detection.time - event["time"]).total_seconds()),
             od.distance_accurate50m(
-                event["lat"], event["lon"], match.lat, match.lon
+                event["lat"], event["lon"], detection.lat, detection.lon
             ) / 1e3,
-            abs(match.depth - event["depth"]) / 1e3,
+            abs(detection.depth - event["depth"]) / 1e3,
         ))
         offsets.append((
-            (match.time - event["time"]).total_seconds(),
+            (detection.time - event["time"]).total_seconds(),
             north / 1e3,
             east / 1e3,
-            (match.depth - event["depth"]) / 1e3,
+            (detection.depth - event["depth"]) / 1e3,
         ))
 
     if not errors:

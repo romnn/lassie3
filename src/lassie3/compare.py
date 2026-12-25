@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pyrocko.model import Station, load_stations
 
+from lassie3.reference import accuracy, load as load_reference, match, pair, recall
 from lassie3.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -245,44 +246,21 @@ def run_stations(settings: RunSettings) -> list[Station]:
     return load_stations(str(exported)) if exported.exists() else []
 
 
-def match(
-    reference: list[Event], other: list[Event], tolerance: float = 3.0
-) -> list[tuple[Event, Event | None]]:
-    """Pair events by origin time within `tolerance` seconds.
-
-    Time is the only robust key here: the two detectors locate on different
-    grids, so their epicentres differ by more than any sensible distance
-    tolerance even for the same earthquake. Each `other` event is consumed at
-    most once, nearest-in-time first.
-    """
-    unused = sorted(other, key=lambda e: e.time)
-    pairs: list[tuple[Event, Event | None]] = []
-
-    for event in reference:
-        best, best_delta = None, tolerance
-        for candidate in unused:
-            delta = abs((candidate.time - event.time).total_seconds())
-            if delta <= best_delta:
-                best, best_delta = candidate, delta
-        if best is not None:
-            unused.remove(best)
-        pairs.append((event, best))
-
-    return pairs
-
-
 def summarise(settings: RunSettings) -> dict:
     """Collect the headline numbers for both runs."""
     lassie_events = read_lassie(settings)
     qseek_events = read_qseek(settings)
-    pairs = match(lassie_events, qseek_events)
-    matched = sum(1 for _, other in pairs if other is not None)
+    # Time is the only robust key here: the two detectors locate on different
+    # grids, so their epicentres differ by more than any sensible distance
+    # tolerance even for the same earthquake.
+    partners = pair([e.time for e in lassie_events], [e.time for e in qseek_events], tolerance=3.0)
+    matched = sum(partner is not None for partner in partners)
 
     well_constrained = [e for e in qseek_events if e.is_well_constrained()]
 
-    from lassie3.reference import accuracy, load as load_reference, recall
-
     reference = load_reference(settings)
+    lassie_pairs = match(lassie_events, reference)
+    qseek_pairs = match(qseek_events, reference)
 
     return {
         "day": settings.day_str,
@@ -294,10 +272,8 @@ def summarise(settings: RunSettings) -> dict:
         "qseek_only": len(qseek_events) - matched,
         "reference_catalog": {
             "source": "ISC (WBNET + PRU)",
-            "lassie": {**recall(lassie_events, reference),
-                       **accuracy(lassie_events, reference)},
-            "qseek": {**recall(qseek_events, reference),
-                      **accuracy(qseek_events, reference)},
+            "lassie": {**recall(lassie_pairs), **accuracy(lassie_pairs)},
+            "qseek": {**recall(qseek_pairs), **accuracy(qseek_pairs)},
         },
     }
 
