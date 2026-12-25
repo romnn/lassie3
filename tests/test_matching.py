@@ -1,5 +1,6 @@
 """Scoring detections against the reference catalog."""
 
+import dataclasses
 import datetime as dt
 import io
 
@@ -72,16 +73,32 @@ def test_a_review_of_detections_that_recovered_nothing(settings, monkeypatch):
     assert "-- missed --" in review.render(review.review(settings))
 
 
-def test_an_answer_that_is_no_catalog_is_not_kept(settings, monkeypatch):
+@pytest.mark.parametrize("answer", [
+    "please try again",
+    "",
+    "#EventID|Time|Latitude|Longitude|Depth/km|Author\n",
+    # The cut-off row lies outside the run's window, but another run of that day would read it.
+    CATALOG_ROW.format(1, 1, 50.37, 9.8) + "2|2024-03-20T06:24:55|50.37",
+])
+def test_an_answer_that_is_no_whole_catalog_is_not_kept(settings, monkeypatch, answer):
     class Answer(io.BytesIO):
         status = 200
 
-    monkeypatch.setattr(reference.urllib.request, "urlopen", lambda *_, **__: Answer(b"please try again"))
+    monkeypatch.setattr(reference.urllib.request, "urlopen", lambda *_, **__: Answer(answer.encode()))
 
-    with pytest.raises(IndexError):
-        reference.fetch(settings)
+    with pytest.raises((IndexError, ValueError)):
+        reference.fetch(dataclasses.replace(settings, hours=1.0))
 
     assert not catalog_path(settings).exists()
+
+
+def test_a_day_without_events_is_an_empty_catalog(settings, monkeypatch):
+    class Answer(io.BytesIO):
+        status = 204
+
+    monkeypatch.setattr(reference.urllib.request, "urlopen", lambda *_, **__: Answer(b""))
+
+    assert reference.fetch(settings).read_text() == ""
 
 
 def test_a_catalog_that_recovered_nothing_has_no_error_bars():
@@ -95,3 +112,14 @@ def test_a_catalog_that_recovered_nothing_has_no_error_bars():
     # Lassie found no reference event, so it has no error; Qseek's is half a second.
     assert texts == ["N/A", "N/A", "N/A", "0.5", "0", "0"]
     assert any("Lassie" in label and "recovered 0/1" in label for label in labels)
+
+
+def test_the_accuracy_panel_shows_every_metric_when_nothing_was_recovered():
+    figure, axis = plt.subplots()
+    plot._plot_accuracy(axis, {"lassie": [detection(50_000)], "qseek": [detection(60_000)]}, [reference_event(100)])
+    left, right = axis.get_xlim()
+    places = [text.get_position()[0] for text in axis.texts]
+    plt.close(figure)
+
+    assert len(places) == 6
+    assert left < min(places) and max(places) < right

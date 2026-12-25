@@ -540,6 +540,8 @@ def _plot_accuracy(axis, catalogs, reference) -> None:
     axis.hlines(null, 2 - 0.45, 2 + 0.45, colors="black", linestyles="--", linewidth=1,
                 label=f"constant-depth guess ({np.median(depths):.1f} km) scores {null:.2f} km")
 
+    # Text does not widen an axis, so the N/A labels alone would stand outside it.
+    axis.set_xlim(-0.5, len(metrics) - 0.5)
     axis.set_xticks(list(positions))
     axis.set_xticklabels([label for label, _, _ in metrics])
     axis.set_ylabel("|detection − reference| (agreement with the catalog, not absolute accuracy)")

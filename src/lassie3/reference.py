@@ -66,11 +66,13 @@ def fetch(settings: RunSettings) -> Path:
         **search_region(settings.grid),
     })
     with urllib.request.urlopen(f"{ISC_EVENT_SERVICE}?{query}", timeout=90) as response:
-        # An FDSN event service answers 204 with no body when nothing matches,
-        # which is a valid empty catalog rather than a failure.
-        body = response.read().decode() if response.status == 200 else ""
+        body = response.read().decode()
+        # An FDSN event service answers 204 with no body when nothing matches.
+        nothing_matches = response.status == 204
 
-    # Parsed first, because a file that is no catalog would be kept from then on.
+    # Read first, because a file that is no catalog would be kept from then on.
+    if not nothing_matches and not _read(body):
+        raise ValueError(f"the ISC answered without a catalog: {body[:200]!r}")
     events = parse(body, settings)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body)
@@ -87,8 +89,20 @@ def load(settings: RunSettings) -> list[dict]:
 def parse(text: str, settings: RunSettings) -> list[dict]:
     """The catalog's events inside the run window and the search volume.
 
-    Neither detector can find an event outside the volume, so one there is not a miss.
+    Whole days are requested, so the window trims them. Neither detector can find
+    an event outside the volume, so one there is not a miss.
     """
+    grid = settings.grid
+    return [
+        event
+        for event in _read(text)
+        if settings.tmin <= event["time"] < settings.tmax
+        and grid.contains(*od.latlon_to_ne(grid.lat, grid.lon, event["lat"], event["lon"]), event["depth"])
+    ]
+
+
+def _read(text: str) -> list[dict]:
+    """Every event of an FDSN text catalog, in order of time."""
     events = []
     for line in text.splitlines():
         if line.startswith("#") or not line.strip():
@@ -97,20 +111,13 @@ def parse(text: str, settings: RunSettings) -> list[dict]:
         time = dt.datetime.fromisoformat(fields[1].replace("Z", "+00:00"))
         if time.tzinfo is None:
             time = time.replace(tzinfo=dt.timezone.utc)
-        # Whole days are requested, so trim to the run window.
-        if not settings.tmin <= time < settings.tmax:
-            continue
-        lat, lon = float(fields[2]), float(fields[3])
-        # FDSN text reports depth in km; the detectors work in metres.
-        depth = float(fields[4]) * 1e3
-        if not settings.grid.contains(*od.latlon_to_ne(settings.grid.lat, settings.grid.lon, lat, lon), depth):
-            continue
         events.append({
             "time": time,
             "author": fields[5],
-            "lat": lat,
-            "lon": lon,
-            "depth": depth,
+            "lat": float(fields[2]),
+            "lon": float(fields[3]),
+            # FDSN text reports depth in km; the detectors work in metres.
+            "depth": float(fields[4]) * 1e3,
             "magnitude": float(fields[10]) if fields[10] else None,
         })
     return sorted(events, key=lambda e: e["time"])
