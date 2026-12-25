@@ -70,23 +70,27 @@ def fetch(settings: RunSettings) -> Path:
         # which is a valid empty catalog rather than a failure.
         body = response.read().decode() if response.status == 200 else ""
 
+    # Parsed first, because a file that is no catalog would be kept from then on.
+    events = parse(body, settings)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body)
-    logger.info("reference catalog: %d events -> %s", len(load(settings)), out)
+    logger.info("reference catalog: %d events -> %s", len(events), out)
     return out
 
 
 def load(settings: RunSettings) -> list[dict]:
-    """The cached catalog's events inside the run window and the search volume.
+    """The cached catalog's events, or none when it was not fetched."""
+    path = catalog_path(settings)
+    return parse(path.read_text(), settings) if path.exists() else []
+
+
+def parse(text: str, settings: RunSettings) -> list[dict]:
+    """The catalog's events inside the run window and the search volume.
 
     Neither detector can find an event outside the volume, so one there is not a miss.
     """
-    path = catalog_path(settings)
-    if not path.exists():
-        return []
-
     events = []
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         if line.startswith("#") or not line.strip():
             continue
         fields = line.split("|")

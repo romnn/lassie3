@@ -181,12 +181,14 @@ def strength_separation(detections, reference: list[dict]) -> dict:
     }
     ranked = sorted(detections, key=lambda e: e.strength, reverse=True)
     ranks = [index + 1 for index, event in enumerate(ranked) if id(event) in matched]
+    if not ranks:
+        return {}
     top = len(reference)
     return {
         "n_detections": len(detections),
         "matched_unique_detections": len(ranks),
-        "median_rank": int(np.median(ranks)) if ranks else None,
-        "worst_rank": max(ranks) if ranks else None,
+        "median_rank": int(np.median(ranks)),
+        "worst_rank": max(ranks),
         f"true_events_in_top_{top}": sum(1 for rank in ranks if rank <= top),
     }
 

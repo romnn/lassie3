@@ -1,14 +1,18 @@
 """Scoring detections against the reference catalog."""
 
 import datetime as dt
+import io
 
 import matplotlib.pyplot as plt
 import pytest
 
-from lassie3 import plot, review
+from lassie3 import plot, reference, review
 from lassie3.compare import Event
 from lassie3.reference import accuracy, catalog_path, load, match, recall
 from lassie3.settings import RunSettings
+
+# Event number, hour, latitude and depth in kilometres.
+CATALOG_ROW = "{}|2024-03-20T0{}:00:00.000|{}|12.48|{}|WBNET|WBNET|WBNET|1|Ml|0.5|WBNET|Germany|earthquake\n"
 
 START = dt.datetime(2024, 3, 20, tzinfo=dt.timezone.utc)
 
@@ -48,8 +52,8 @@ def settings(tmp_path):
 
 
 def test_an_event_outside_the_search_volume_is_not_scored(settings):
-    row = "{}|2024-03-20T0{}:00:00.000|{}|12.48|{}|WBNET|WBNET|WBNET|1|Ml|0.5|WBNET|Germany|earthquake\n"
-    inside, south, deep = row.format(1, 1, 50.37, 9.8), row.format(2, 2, 50.05, 9.8), row.format(3, 3, 50.37, 25)
+    rows = [(1, 1, 50.37, 9.8), (2, 2, 50.05, 9.8), (3, 3, 50.37, 25)]
+    inside, south, deep = (CATALOG_ROW.format(*row) for row in rows)
     catalog_path(settings).write_text(inside + south + deep)
 
     assert [event["time"].hour for event in load(settings)] == [1]
@@ -59,6 +63,25 @@ def test_a_review_without_reference_events_says_so(settings):
     catalog_path(settings).write_text("")
 
     assert "none in this window" in review.render(review.review(settings))
+
+
+def test_a_review_of_detections_that_recovered_nothing(settings, monkeypatch):
+    catalog_path(settings).write_text(CATALOG_ROW.format(1, 1, 50.37, 9.8))
+    monkeypatch.setattr(review, "read_lassie", lambda _: [detection(50_000)])
+
+    assert "-- missed --" in review.render(review.review(settings))
+
+
+def test_an_answer_that_is_no_catalog_is_not_kept(settings, monkeypatch):
+    class Answer(io.BytesIO):
+        status = 200
+
+    monkeypatch.setattr(reference.urllib.request, "urlopen", lambda *_, **__: Answer(b"please try again"))
+
+    with pytest.raises(IndexError):
+        reference.fetch(settings)
+
+    assert not catalog_path(settings).exists()
 
 
 def test_a_catalog_that_recovered_nothing_has_no_error_bars():
