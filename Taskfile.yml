@@ -32,17 +32,10 @@ tasks:
 
   prepare:
     desc: Stage waveforms, stations and the shared velocity model
+    # Once per invocation, however many of its tasks depend on this one.
+    run: when_changed
     cmds:
       - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} prepare
-    sources:
-      - data_icdp_eger/mseed/**/*.mseed
-      - data_icdp_eger/stationxml/*.xml
-      - src/lassie3/prepare.py
-      - src/lassie3/settings.py
-    generates:
-      - results/_stage/{{.DAY}}/*.mseed
-      - results/_stage/stations.yaml
-      - results/_stage/velocity.nd
 
   lassie:
     desc: Run the Lassie v1 search (STA/LTA + wave-packet stacking)
@@ -127,8 +120,10 @@ tasks:
       Pass one of the station-term workflow: PhaseNet picks of every WBNET
       reference event on the days other than DAY, taken against Cake travel
       times through the shared 1D model, become per-station P and S residuals.
-      Writes results/ssst/eger-DAY/{terms.json,picks.csv,terms.png}. Skips if
-      terms.json exists; pass -- --force to redo, or -- --radius 5000 etc.
+      Writes results/ssst/eger-DAY/{terms.json,picks.csv,terms.png}. Arguments
+      after -- go to `ssst-terms`, also from `task ssst`: -- --radius 5000 etc.
+    # Both corrected runs of one `task ssst` must read the same measurement.
+    run: when_changed
     deps:
       - task: prepare
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
@@ -141,7 +136,7 @@ tasks:
       - task: ssst:terms
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
     cmds:
-      - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} --tag ssst --station-terms results/ssst/eger-{{.DAY}}/terms.json run-lassie --force {{.CLI_ARGS}}
+      - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} --tag ssst --station-terms run-lassie --force
 
   ssst:qseek:
     desc: Qseek with the station terms added to its travel times (tag ssst)
@@ -149,7 +144,7 @@ tasks:
       - task: ssst:terms
         vars: {DAY: "{{.DAY}}", HOURS: "{{.HOURS}}"}
     cmds:
-      - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} --tag ssst --station-terms results/ssst/eger-{{.DAY}}/terms.json run-qseek --force {{.CLI_ARGS}}
+      - uv run lassie3 --day {{.DAY}} --hours {{.HOURS}} --tag ssst --station-terms run-qseek --force
 
   ssst:compare:
     desc: Figures and review of the station-term pair, then the four-way table and figure against the baseline runs

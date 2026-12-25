@@ -225,6 +225,21 @@ def lassie_grid_spacing(settings: RunSettings) -> float:
     return settings.grid.lassie_spacing
 
 
+def run_stations(settings: RunSettings) -> list:
+    """Receivers of the Lassie run on disk, from the config it persisted.
+
+    The staged station list may have changed since the run, so a figure of an
+    older run must not read it.
+    """
+    from lassie.config import read_config
+
+    # Registers the shifter that the config of a run with station terms names.
+    import lassie3.lassie_ssst  # noqa: F401
+
+    config = _lassie_rundir(settings) / "config.yaml"
+    return read_config(str(config)).receivers if config.exists() else []
+
+
 def match(
     reference: list[Event], other: list[Event], tolerance: float = 3.0
 ) -> list[tuple[Event, Event | None]]:

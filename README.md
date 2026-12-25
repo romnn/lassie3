@@ -265,6 +265,16 @@ east stays empty, and no open station sits above the source.
 
 `task data:inventory` reports which stations actually have data for a given day.
 
+`task prepare` writes one station list per day, and both detectors read that
+file. To leave stations out, stage the day without them and start both runs by
+hand, because the tasks stage the day again with every station:
+
+```sh
+uv run lassie3 prepare --blacklist CZ.NKC GQ.LNDWU
+uv run lassie3 --tag seven run-lassie
+uv run lassie3 --tag seven run-qseek
+```
+
 2024-03-20 is the default because all nine open stations have uninterrupted
 100 Hz `HH?` coverage that day.
 
@@ -489,7 +499,9 @@ operating points as without them — Lassie re-calibrated to 30 MAD of its own
 image function (91.0 with terms, 90.9 without), Qseek at `MAD` — and scored
 against the same 13 reference events (`lassie3 compare-ssst`,
 `results/compare-ssst-eger-2024-03-20.json`; errors are medians and means over
-the matched events, bias is the mean signed offset detection − reference):
+the matched events, bias is the mean signed offset detection − reference).
+The command refuses runs whose `inputs.json` differ in anything but the station
+terms:
 
 | | lassie | lassie+ssst | qseek | qseek+ssst |
 |---|---:|---:|---:|---:|
