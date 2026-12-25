@@ -25,6 +25,11 @@ tasks:
     cmds:
       - uv run lassie3 doctor
 
+  test:
+    desc: Run the tests
+    cmds:
+      - uv run pytest
+
   prepare:
     desc: Stage waveforms, stations and the shared velocity model
     cmds:
