@@ -8,6 +8,9 @@ results/
 # The waveform archive is ~2.2 GB; refetch with `task data:download`.
 data_icdp_eger/
 
+# Third-party catalogs and papers; sources are cited in the README.
+/catalogs/
+
 .DS_Store
 
 # go-task checksum cache
